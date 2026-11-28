@@ -104,6 +104,12 @@ describe("version.yml calls changesets/action with names it understands (#529)",
     assert.doesNotMatch(step, /^\s*GITHUB_TOKEN:/m, "v2 ignores env GITHUB_TOKEN");
   });
 
+  it("the step keeps `id: changesets` (what every outputs reference reads)", () => {
+    // Renamed, `steps.changesets.outputs.*` reads empty and the Tag release
+    // step never fires: the same silent stall, with every name still valid.
+    assert.match(step, /^\s*id:\s*changesets\s*$/m);
+  });
+
   it("every outputs reference is a real output", () => {
     const refs = [...VERSION_YML.matchAll(/steps\.changesets\.outputs\.([\w-]+)/g)].map((m) => m[1]);
     assert.ok(refs.length > 0, "the Tag release step must read a changesets output");

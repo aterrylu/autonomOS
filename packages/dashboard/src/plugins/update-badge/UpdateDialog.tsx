@@ -463,6 +463,7 @@ function DialogShell({
       const el = document.activeElement;
       if (
         el instanceof HTMLElement &&
+        el !== dialog && // focused dialog (tabIndex -1): nothing to reveal
         dialog.contains(el) &&
         !footer.contains(el) &&
         el.getBoundingClientRect().bottom >

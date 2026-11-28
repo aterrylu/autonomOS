@@ -55,6 +55,11 @@ function describeRequest(req: unknown): string {
   return `${r?.socket?.remoteAddress ?? "?"} ${JSON.stringify(r?.url ?? "")}`;
 }
 
+function isWebSocketUpgrade(req: unknown): boolean {
+  const upgrade = (req as { headers?: { upgrade?: string } }).headers?.upgrade;
+  return upgrade?.toLowerCase() === "websocket";
+}
+
 /** Give `server` WebSocket support, guarded. Use this instead of calling
  *  node-ws's `injectWebSocket(server)` directly. */
 export function attachWebSockets<S extends UpgradeServer>(
@@ -71,12 +76,14 @@ export function attachWebSockets<S extends UpgradeServer>(
     // never is: this one is always registered first. Unanswered, the socket
     // would stay open forever (one leaked descriptor per request, from any
     // unauthenticated client), so refuse it here, as node-ws does alone.
-    const upgrade = (req as { headers?: { upgrade?: string } }).headers
-      ?.upgrade;
-    if (upgrade?.toLowerCase() !== "websocket") {
+    if (!isWebSocketUpgrade(req)) {
       socket.on("error", () => {});
+      // end() alone only sends our FIN: these sockets are half-open capable
+      // and no server timeout applies after `upgrade`, so a client that never
+      // closes its side would hold it open. Destroy once the 400 is flushed.
       socket.end(
         "HTTP/1.1 400 Bad Request\r\nConnection: close\r\nContent-Length: 0\r\n\r\n",
+        () => socket.destroy(),
       );
       return;
     }

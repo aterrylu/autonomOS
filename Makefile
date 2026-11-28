@@ -229,13 +229,14 @@ _check:
 	npx biome check packages/
 	packages/dashboard/node_modules/.bin/tsc --build
 	@# The dashboard build above checks only the dashboard. Server, cli and core
-	@# run through tsx, which strips types without checking them, so without this
-	@# step nothing enforces @types/node = the install floor (scripts/install.sh
-	@# MIN_NODE): an API newer than the floor would type-check and fail on a
-	@# user's node.
-	packages/dashboard/node_modules/.bin/tsc --noEmit -p packages/core/tsconfig.json
-	packages/dashboard/node_modules/.bin/tsc --noEmit -p packages/server/tsconfig.json
-	packages/dashboard/node_modules/.bin/tsc --noEmit -p packages/cli/tsconfig.json
+	@# run through tsx, which strips types without checking them, so these are
+	@# their only type-check: one program from SOURCE, no project references, so
+	@# it needs no built dist/ (see packages/server/tsconfig.check.json). It also
+	@# makes @types/node bite: it is kept on the install floor's major
+	@# (scripts/install.sh MIN_NODE, ADR-164), so an API newer than that floor
+	@# fails here instead of on a user's node. Nothing compares the two versions
+	@# automatically; move them together.
+	packages/dashboard/node_modules/.bin/tsc -p packages/server/tsconfig.check.json
 	$(TSX) scripts/check-dashboard-dist.ts
 	$(TSX) scripts/build-verifier.ts --check
 	$(MAKE) _node-tests

@@ -178,6 +178,41 @@ describe("upgrade socket: a client that vanishes mid-handshake", () => {
     }
   });
 
+  it("the refused non-websocket upgrade's server socket is DESTROYED even if the client never closes its side", async () => {
+    // http.Server sockets are half-open capable and no server timeout applies
+    // after an `upgrade`, so end() alone only sends our FIN: a client that
+    // never sends its own keeps the server socket open for good.
+    const { server, port } = await realServer();
+    let serverSide: Duplex | undefined;
+    // Runs after attachWebSockets' listener (registration order): observe only.
+    server.on("upgrade", (_req, socket: Duplex) => {
+      serverSide = socket;
+    });
+    try {
+      const s = net.connect({ port, host: "127.0.0.1", allowHalfOpen: true });
+      s.on("error", () => {});
+      s.resume();
+      await once(s, "connect");
+      s.write(
+        "GET /ws/echo HTTP/1.1\r\nHost: 127.0.0.1\r\nUpgrade: h2c\r\n" +
+          "Connection: Upgrade\r\n\r\n",
+      );
+      const deadline = Date.now() + 2000;
+      while (!serverSide?.destroyed && Date.now() < deadline) {
+        await new Promise((r) => setTimeout(r, 20));
+      }
+      assert.ok(serverSide, "the upgrade reached the server");
+      assert.equal(
+        serverSide.destroyed,
+        true,
+        "server socket still open against a half-open client",
+      );
+      s.destroy();
+    } finally {
+      server.close();
+    }
+  });
+
   it("a NON-websocket upgrade (e.g. h2c) is answered 400 and closed, not leaked", async () => {
     // @hono/node-ws 1.3.2 skips a non-websocket upgrade and only answers it
     // when its listener is the server's ONLY `upgrade` listener. Ours is
