@@ -35,12 +35,15 @@ export const WAITING_MS = 2_000;
 /** The OSC 7777 payload a server adds when it supports acked input. */
 export const INPUT_ACK_TOKEN = "input-ack=1";
 
-/** Binary acked-input frame: [0x01][u32 seq][u32 sentAtMs][utf-8 bytes]. */
+/** Binary acked-input frame: [0x01][u32 seq][u32 sentAtMs][utf-8 bytes].
+ *  Typed as ArrayBuffer-backed (which `new Uint8Array(n)` always is) because
+ *  WebSocket.send() takes only an ArrayBuffer-backed view, never a
+ *  SharedArrayBuffer one; TS 7's DOM lib enforces that. */
 export function encodeInputFrame(
   seq: number,
   sentAtMs: number,
   text: string,
-): Uint8Array {
+): Uint8Array<ArrayBuffer> {
   const body = new TextEncoder().encode(text);
   const out = new Uint8Array(9 + body.length);
   out[0] = 0x01;
