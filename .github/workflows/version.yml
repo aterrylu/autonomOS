@@ -103,22 +103,30 @@ jobs:
       - name: Maintain Version Packages PR
         id: changesets
         uses: changesets/action@ae32849d5ba541f9ae29e40e22a623bc13562f51 # v2.1.2
+        # changesets/action v2 renamed every input and output (v1: version,
+        # commit, title, env GITHUB_TOKEN, outputs.hasChangesets). An old name is
+        # IGNORED, not rejected: sync-changelog stops running, the PR is opened by
+        # github.token (its CI never starts), and the Tag release step below
+        # never fires. v2 also requires @changesets/cli 3.
         with:
-          version: bun run version
-          # No `publish` — releases are produced by release.yml on the v-tag,
-          # not by `changeset publish` (these packages are not on npm).
-          commit: "chore(release): version packages"
-          title: "chore(release): version packages"
-        env:
+          version-script: bun run version
+          # No `publish-script`: releases are produced by release.yml on the
+          # v-tag, not by `changeset publish` (these packages are not on npm).
+          commit-message: "chore(release): version packages"
+          pr-title: "chore(release): version packages"
           # PAT (when set) opens the Version PR as a real identity so the required
           # `check` workflow runs on it; falls back to GITHUB_TOKEN (PR won't
-          # trigger CI → stays BLOCKED until manually reopened).
-          GITHUB_TOKEN: ${{ secrets.RELEASE_PAT || secrets.GITHUB_TOKEN }}
+          # trigger CI → stays BLOCKED until manually reopened). v2 reads the
+          # token ONLY from this input.
+          github-token: ${{ secrets.RELEASE_PAT || secrets.GITHUB_TOKEN }}
+          # Push the version commit with git, as v1 did (with the PAT that
+          # checkout persisted above), instead of v2's default GitHub API commits.
+          push-with-git-cli: true
 
       # When the Version PR has just been merged, no changesets remain. Tag the
       # new version (if not already tagged) to kick off the release build.
       - name: Tag release
-        if: steps.changesets.outputs.hasChangesets == 'false'
+        if: steps.changesets.outputs.has-changesets == 'false'
         run: |
           VERSION=$(node -p "require('./packages/server/package.json').version")
           if git rev-parse "v${VERSION}" >/dev/null 2>&1; then
