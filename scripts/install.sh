@@ -47,7 +47,7 @@ RELEASE_REPO="aterrylu/autonomOS"
 
 # sha256 of scripts/verify-provenance.mjs — maintained by `make verifier`, and
 # CI fails if it drifts from the file. The site serves both from one deploy.
-readonly VERIFIER_SHA256="1bf534a45e6369d10e7e34a17cff78b87800e102e7915b1afe7cb00d2dc625d5"
+readonly VERIFIER_SHA256="858c043d56a3d7174ada41af6357cc6d535ba0c9845fce5403d1b507c417941f"
 
 
 # ── platform detection ────────────────────────────────────────────────────
