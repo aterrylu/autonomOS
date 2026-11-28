@@ -49,13 +49,17 @@ function run(mode: "raw" | "guarded") {
 }
 
 describe("upgrade socket: a client that vanishes mid-handshake", () => {
-  it("the fixture reproduces the crash when node-ws is wired directly (the bug)", async () => {
+  it("@hono/node-ws >= 1.3.2 survives the fixture even when wired directly (upstream fix)", async () => {
+    // Through node-ws 1.3.0 this crashed with `Unhandled 'error' event …
+    // ECONNRESET` (the bug attachWebSockets was written for). 1.3.2 attaches
+    // its own socket 'error' handler before its await, so raw wiring now lives.
+    // attachWebSockets stays as defense in depth: its own handler is proven
+    // independently of node-ws by the EPIPE stand-in test below, and it still
+    // answers non-websocket upgrades, which node-ws leaves open (see below).
     const { code, out } = await run("raw");
     assert.ok(out.includes("READY"), out);
-    assert.notEqual(code, 0, "unguarded: the process crashes");
-    assert.ok(!out.includes("ALIVE"), out);
-    // The RST is read during node-ws's async window (see the fixture header).
-    assert.match(out, /Unhandled 'error' event[\s\S]*ECONNRESET/, out);
+    assert.equal(code, 0, out);
+    assert.match(out, /ALIVE refused=25\b/, out);
   });
 
   it("through attachWebSockets the server stays alive", async () => {
@@ -134,9 +138,11 @@ describe("upgrade socket: a client that vanishes mid-handshake", () => {
   });
 
   it("an upgrade whose URL node-ws can't parse is CLOSED, not leaked, and nothing is left unhandled", async () => {
-    // Node's parser accepts `GET //[`, but node-ws's `new URL` throws before
-    // it answers: unwrapped, an unhandled rejection plus a socket that is
-    // never answered or closed.
+    // Node's parser accepts `GET //[`. Through node-ws 1.3.0 its `new URL`
+    // threw before it answered: unwrapped, an unhandled rejection plus a
+    // socket never answered or closed. 1.3.2 resolves the target against the
+    // Host and routes it (a 404 here), answering gracefully (end, not
+    // destroy), so the client must READ to see the close.
     const { server, port } = await realServer();
     const rejections: unknown[] = [];
     const onRejection = (e: unknown) => rejections.push(e);
@@ -145,6 +151,10 @@ describe("upgrade socket: a client that vanishes mid-handshake", () => {
       const s = net.connect(port, "127.0.0.1");
       s.on("error", () => {});
       await once(s, "connect");
+      let reply = "";
+      s.on("data", (d) => {
+        reply += d;
+      });
       s.write(
         "GET //[ HTTP/1.1\r\nHost: 127.0.0.1\r\nUpgrade: websocket\r\n" +
           "Connection: Upgrade\r\nSec-WebSocket-Version: 13\r\n" +
@@ -155,9 +165,49 @@ describe("upgrade socket: a client that vanishes mid-handshake", () => {
         new Promise((r) => setTimeout(() => r(false), 3000)),
       ]);
       assert.equal(closed, true, "the server closed the socket");
+      // Answered or destroyed, never left hanging; never upgraded.
+      assert.doesNotMatch(
+        reply,
+        /^HTTP\/1\.1 101 /,
+        `reply: ${JSON.stringify(reply)}`,
+      );
       assert.deepEqual(rejections, [], "no unhandled rejection");
     } finally {
       process.off("unhandledRejection", onRejection);
+      server.close();
+    }
+  });
+
+  it("a NON-websocket upgrade (e.g. h2c) is answered 400 and closed, not leaked", async () => {
+    // @hono/node-ws 1.3.2 skips a non-websocket upgrade and only answers it
+    // when its listener is the server's ONLY `upgrade` listener. Ours is
+    // always registered first, so unhandled here the socket is never answered
+    // or closed: a leaked descriptor per request, from any unauthenticated
+    // client.
+    const { server, port } = await realServer();
+    try {
+      const s = net.connect(port, "127.0.0.1");
+      s.on("error", () => {});
+      await once(s, "connect");
+      let reply = "";
+      s.on("data", (d) => {
+        reply += d;
+      });
+      s.write(
+        "GET /ws/echo HTTP/1.1\r\nHost: 127.0.0.1\r\nUpgrade: h2c\r\n" +
+          "Connection: Upgrade, HTTP2-Settings\r\nHTTP2-Settings: AAMAAABkAAQAAP__\r\n\r\n",
+      );
+      const closed = await Promise.race([
+        once(s, "close").then(() => true),
+        new Promise((r) => setTimeout(() => r(false), 3000)),
+      ]);
+      assert.equal(closed, true, "the server closed the socket");
+      assert.match(
+        reply,
+        /^HTTP\/1\.1 400 /,
+        `reply: ${JSON.stringify(reply)}`,
+      );
+    } finally {
       server.close();
     }
   });

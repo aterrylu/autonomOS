@@ -25,6 +25,12 @@
  * view of the server whose `upgrade` listeners are wrapped: a rejection is
  * logged and the socket destroyed. Every refusal path (guard, auth, unknown
  * route) is covered at once, because they all go through that listener.
+ *
+ * node-ws 1.3.2 fixed both failures upstream (its own socket `error` handler
+ * before the await; a bad URL is answered 400), so this is now defense in
+ * depth for those. It also brought a new gap only this listener can close: it
+ * leaves a NON-websocket upgrade unanswered whenever it isn't the server's
+ * only `upgrade` listener, so we answer those ourselves (see below).
  */
 import type { Duplex } from "node:stream";
 
@@ -59,6 +65,21 @@ export function attachWebSockets<S extends UpgradeServer>(
   let gone = 0;
   let summary: NodeJS.Timeout | undefined;
   server.on("upgrade", (req, socket) => {
+    // Node routes EVERY request with an Upgrade header here, never to the HTTP
+    // app. @hono/node-ws (>= 1.3.2) skips a non-websocket one (h2c, …) and
+    // answers it only when it is the server's ONLY upgrade listener, which it
+    // never is: this one is always registered first. Unanswered, the socket
+    // would stay open forever (one leaked descriptor per request, from any
+    // unauthenticated client), so refuse it here, as node-ws does alone.
+    const upgrade = (req as { headers?: { upgrade?: string } }).headers
+      ?.upgrade;
+    if (upgrade?.toLowerCase() !== "websocket") {
+      socket.on("error", () => {});
+      socket.end(
+        "HTTP/1.1 400 Bad Request\r\nConnection: close\r\nContent-Length: 0\r\n\r\n",
+      );
+      return;
+    }
     socket.on("error", (err: NodeJS.ErrnoException) => {
       if (PEER_GONE.has(err.code ?? "")) {
         gone++;
