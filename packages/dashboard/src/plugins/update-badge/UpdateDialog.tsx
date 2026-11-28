@@ -456,6 +456,20 @@ function DialogShell({
     if (!dialog || !footer) return;
     const pad = () => {
       dialog.style.scrollPaddingBottom = `${footer.offsetHeight + 8}px`;
+      // A focus scroll uses the padding of the moment it happens. The footer
+      // can grow AFTER focus lands (its hint arrives once the dialog's data
+      // does, ~100-200ms after open), leaving the focused control behind it.
+      // Re-reveal it under the new padding; a no-op when nothing is covered.
+      const el = document.activeElement;
+      if (
+        el instanceof HTMLElement &&
+        dialog.contains(el) &&
+        !footer.contains(el) &&
+        el.getBoundingClientRect().bottom >
+          footer.getBoundingClientRect().top + 1
+      ) {
+        el.scrollIntoView({ block: "nearest" });
+      }
     };
     pad();
     if (typeof ResizeObserver === "undefined") return; // jsdom

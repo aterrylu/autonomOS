@@ -269,6 +269,18 @@ test("at phone width, Tab never parks focus behind the sticky footer", async ({
   await expect(page.getByTestId("update-start")).toBeEnabled();
   for (let i = 0; i < 45; i++) {
     await page.keyboard.press("Tab");
+    // Measure where focus is LEFT, after the next rendering step. The footer
+    // grows once the dialog's data arrives, sometimes in the same moment focus
+    // lands; its ResizeObserver (which raises scroll-padding and re-reveals
+    // the focused control) only runs at a rendering step. Measuring in the
+    // Tab's own task raced it under Playwright 1.65 (10/20 runs). Without the
+    // re-reveal, the control stays behind the footer however long you wait.
+    await page.evaluate(
+      () =>
+        new Promise<void>((r) =>
+          requestAnimationFrame(() => requestAnimationFrame(() => r())),
+        ),
+    );
     const r = await page.evaluate(() => {
       const el = document.activeElement as HTMLElement;
       const footer = document.querySelector("[data-update-footer]");
