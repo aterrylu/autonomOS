@@ -89,6 +89,14 @@ plus a non-blank pixel integrity guard).
 | replay coalescing only | 1 | 16 | 1024 | 412 ms |
 | **+ keep-alive cache (ADR-069)** | **0** | **0** | **0** | **44 ms** |
 
+**The ms columns depend on the Playwright version, so compare like with like.**
+`settled` is timed around Playwright's own `click()` and `waitFor()`. Measured
+on 2026-11-28 (headless, load 1.5-5): the same dashboard switched back in
+38-42 ms under @playwright/test 1.60 and 283-504 ms under 1.65, with 0 frames
+re-streamed in every run. The rows above were taken with 1.60 or older.
+Re-take a baseline on the current runner before reading a delta as a
+regression; the frame and byte columns are runner-independent.
+
 Loopback understates the baseline pain: 37k frames over a real network is the
 multi-second "text rushing in" the fix removes. The keep-alive row has no
 network component at all, so throttling cannot degrade it.
