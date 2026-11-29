@@ -93,6 +93,20 @@ describe("scripts/run-bounded.sh", () => {
     assert.doesNotMatch(r.out, /run-bounded/);
   });
 
+  it("a watchdog stopped before its first sleep exits cleanly (#589)", async () => {
+    // The watchdog's TERM trap reads $sleeper under `set -u`. On CI the run
+    // ended before the first `sleeper=$!` and the trap printed "sleeper:
+    // unbound variable" into the caller's output. FORCED, not timed: with a
+    // bound of 0 the count loop never runs, so $sleeper is never set; the
+    // watchdog fires at once and sits in its 10s grace sleep, and the
+    // runner's TERM to it is held until that sleep ends. So the trap always
+    // runs in exactly the never-set state.
+    const r = await run("bash", [BOUNDED, "0", "sleep", "30"]);
+    assert.equal(r.code, 124, r.out);
+    assert.match(r.out, /run exceeded 0s/, "precondition: the watchdog fired");
+    assert.doesNotMatch(r.out, /unbound variable/);
+  });
+
   it("releases the caller's output the moment the run ends (not at the bound)", async () => {
     // A watchdog sleep left alive held stdout open for the whole bound, so a
     // reader (lefthook) would have waited 25 min after every gate.
