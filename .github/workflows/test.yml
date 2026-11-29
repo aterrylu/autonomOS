@@ -77,12 +77,12 @@ jobs:
           done
           bash scripts/oom-isolation-ci.sh
 
-  # The release bundle runs on the USER's Node: install.sh accepts any
-  # node >= MIN_NODE, with no ceiling (ADR-154). `check` above runs on the
+  # The release bundle runs on the USER's Node: install.sh accepts the LTS
+  # lines in NODE_ACCEPTED, with no ceiling (ADR-154, ADR-164). `check` above runs on the
   # pinned primary (.node-version); this job runs the server/CLI/scripts
   # suites, real-agent integration included, on EXACTLY the floor, so both
   # ends of what we ship are tested (ADR-163). The version is READ from
-  # install.sh, never written here, so raising MIN_NODE moves this job with
+  # install.sh (NODE_ACCEPTED's first entry), never written here, so raising it moves this job with
   # it. The dashboard runs in a browser, so its vitest suite isn't repeated.
   node-floor:
     runs-on: ubuntu-24.04
@@ -90,11 +90,11 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
-      - name: Read the install floor (install.sh MIN_NODE)
+      - name: Read the install floor (install.sh NODE_ACCEPTED's first entry)
         id: floor
         run: |
-          version=$(sed -n 's/^MIN_NODE=\([0-9][0-9.]*\)$/\1/p' scripts/install.sh)
-          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::scripts/install.sh needs exactly one MIN_NODE=<major>.<minor>.<patch> line (got '$version')"; exit 1; }
+          version=$(sed -n 's/^NODE_ACCEPTED="\([0-9][0-9.]*\)[ "].*$/\1/p' scripts/install.sh)
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::scripts/install.sh needs exactly one NODE_ACCEPTED=\"<major>.<minor>.<patch> ...\" line (got '$version')"; exit 1; }
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0

@@ -25,6 +25,7 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { readInstallJson } from "../installInfo.js";
+import { bundleManifest } from "../nodeSupport.js";
 import { verifyReleaseProvenance } from "../provenance.js";
 import {
   compareSemver,
@@ -69,6 +70,7 @@ afterEach(async () => {
 function makeTarball(
   version: string,
   symlinks: Record<string, string> = {},
+  extra: Record<string, unknown> = {},
 ): Buffer {
   const stage = join(root, `stage-${version}`);
   mkdirSync(stage, { recursive: true });
@@ -78,7 +80,12 @@ function makeTarball(
   }
   writeFileSync(
     join(stage, "package.json"),
-    JSON.stringify({ name: "@autonomos/server", version, type: "module" }),
+    JSON.stringify({
+      name: "@autonomos/server",
+      version,
+      type: "module",
+      ...extra,
+    }),
   );
   writeFileSync(join(stage, "index.js"), `// bundle ${version}\n`);
   const out = join(root, `${version}-${TARBALL_NAME}`);
@@ -102,6 +109,8 @@ type FixtureOptions = {
   bundleVersion?: string;
   /** Symlinks planted in every bundle: relative path → link target. */
   symlinks?: Record<string, string>;
+  /** Extra package.json fields in every bundle (e.g. `nodeAccepted`). */
+  manifest?: Record<string, unknown>;
 };
 
 /**
@@ -116,7 +125,7 @@ async function startFixtureServer(
   const tarballs = new Map(
     versions.map((v) => [
       v,
-      makeTarball(opts.bundleVersion ?? v, opts.symlinks),
+      makeTarball(opts.bundleVersion ?? v, opts.symlinks, opts.manifest),
     ]),
   );
   const latest = versions[versions.length - 1];
@@ -373,6 +382,135 @@ describe("performUpgrade", () => {
     assert.equal(readBundleVersion(bundleDir), "0.5.0");
     assert.equal(existsSync(`${bundleDir}.new`), false);
     assert.equal(existsSync(`${bundleDir}.previous`), false);
+  });
+
+  // ADR-164 (#587): a release names the Node versions it runs on, and an
+  // upgrade checks them against the Node that will run it BEFORE the swap.
+  // The list is the one the real build copies in from install.sh.
+  const releaseNodeAccepted = () =>
+    bundleManifest(
+      { name: "@autonomos/server", version: "0.6.0" },
+      readFileSync(
+        new URL("../../../../scripts/install.sh", import.meta.url),
+        "utf8",
+      ),
+    ).nodeAccepted;
+
+  for (const node of ["25.4.0", "24.14.1", "23.11.1", "22.22.1", "20.20.2"]) {
+    it(`a release that doesn't support the running Node (${node}) is refused before the swap`, async () => {
+      const apiBase = await startFixtureServer(["0.6.0"], {
+        manifest: { nodeAccepted: releaseNodeAccepted() },
+      });
+      const bundleDir = installLiveBundle("0.5.0");
+      const result = await performUpgrade({
+        ...baseOpts(bundleDir, apiBase),
+        currentVersion: "0.5.0",
+        nodes: [{ version: node }],
+      });
+      assertError(
+        result,
+        /^v0\.6\.0 wasn't installed: this release doesn't support Node\.js v/,
+      );
+      assert.ok(
+        "message" in result &&
+          result.message.includes(
+            `Node.js v${node}. Use an LTS release: 22.22.2+, 24.15+ or 26+. Nothing changed`,
+          ),
+        JSON.stringify(result),
+      );
+      assert.equal(
+        readBundleVersion(bundleDir),
+        "0.5.0",
+        "the live bundle changed",
+      );
+      assert.equal(
+        existsSync(`${bundleDir}.new`),
+        false,
+        "the extracted bundle was left behind",
+      );
+      assert.equal(existsSync(`${bundleDir}.previous`), false);
+    });
+  }
+
+  it("a release that supports the running Node installs", async () => {
+    const apiBase = await startFixtureServer(["0.6.0"], {
+      manifest: { nodeAccepted: releaseNodeAccepted() },
+    });
+    const bundleDir = installLiveBundle("0.5.0");
+    const result = await performUpgrade({
+      ...baseOpts(bundleDir, apiBase),
+      currentVersion: "0.5.0",
+      nodes: [{ version: "24.15.0" }],
+    });
+    assert.equal(result.status, "upgraded", JSON.stringify(result));
+    assert.equal(readBundleVersion(bundleDir), "0.6.0");
+  });
+
+  it("the installed service's Node is checked too, and named when it's the one refused", async () => {
+    const apiBase = await startFixtureServer(["0.6.0"], {
+      manifest: { nodeAccepted: releaseNodeAccepted() },
+    });
+    const bundleDir = installLiveBundle("0.5.0");
+    const result = await performUpgrade({
+      ...baseOpts(bundleDir, apiBase),
+      currentVersion: "0.5.0",
+      nodes: [
+        { version: "26.3.1" },
+        {
+          version: "24.10.0",
+          who: "the installed service's Node, /opt/old/bin/node",
+        },
+      ],
+    });
+    assertError(
+      result,
+      /doesn't support Node\.js v24\.10\.0 \(the installed service's Node, \/opt\/old\/bin\/node\)/,
+    );
+    assert.equal(readBundleVersion(bundleDir), "0.5.0");
+    assert.equal(existsSync(`${bundleDir}.new`), false);
+  });
+
+  it("a release built before the list existed isn't checked (its own install.sh checked no more)", async () => {
+    const apiBase = await startFixtureServer(["0.6.0"]);
+    const bundleDir = installLiveBundle("0.5.0");
+    const result = await performUpgrade({
+      ...baseOpts(bundleDir, apiBase),
+      currentVersion: "0.5.0",
+      nodes: [{ version: "25.4.0" }],
+    });
+    assert.equal(result.status, "upgraded", JSON.stringify(result));
+  });
+
+  it('an empty Node list is refused, not read as "accepts nothing, so skip"', async () => {
+    const apiBase = await startFixtureServer(["0.6.0"], {
+      manifest: { nodeAccepted: [] },
+    });
+    const bundleDir = installLiveBundle("0.5.0");
+    const result = await performUpgrade({
+      ...baseOpts(bundleDir, apiBase),
+      currentVersion: "0.5.0",
+      nodes: [{ version: "26.3.1" }],
+    });
+    assertError(
+      result,
+      /list of supported Node versions can't be read \(the accepted Node list is empty\)/,
+    );
+    assert.equal(readBundleVersion(bundleDir), "0.5.0");
+  });
+
+  it("a release whose Node list can't be read is refused, not guessed", async () => {
+    const apiBase = await startFixtureServer(["0.6.0"], {
+      manifest: { nodeAccepted: "22.22.2 24.15.0" },
+    });
+    const bundleDir = installLiveBundle("0.5.0");
+    const result = await performUpgrade({
+      ...baseOpts(bundleDir, apiBase),
+      currentVersion: "0.5.0",
+      nodes: [{ version: "26.3.1" }],
+    });
+    assertError(result, /list of supported Node versions can't be read/);
+    assert.equal(readBundleVersion(bundleDir), "0.5.0");
+    assert.equal(existsSync(`${bundleDir}.new`), false);
   });
 
   // tar refuses `..` members and writing through a link, but a link on its

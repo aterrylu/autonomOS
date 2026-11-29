@@ -33,6 +33,7 @@ import {
 } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { bundleManifest } from "../src/nodeSupport.js";
 import { RUNTIME_SCRIPTS } from "../src/scriptPaths.js";
 import { currentTarget, stageNodePtyNative } from "./stage-node-pty.js";
 
@@ -119,13 +120,16 @@ for (const target of targets) {
   rmSync(dashCopy, { recursive: true, force: true });
   cpSync(embeddedDashboard, dashCopy, { recursive: true });
   // Also write a minimal package.json so the bundled version-reader and the
-  // upgrade flow can read the version string at runtime.
+  // upgrade flow can read the version string at runtime, plus the Node
+  // versions this release accepts (install.sh's NODE_ACCEPTED, ADR-164): an
+  // upgrade refuses to swap in a release its Node can't run.
   const serverPkg = JSON.parse(
     readFileSync(resolve(serverRoot, "package.json"), "utf-8"),
   ) as { name: string; version: string };
+  const installSh = readFileSync(resolve(serverRoot, "../../scripts/install.sh"), "utf-8");
   writeFileSync(
     resolve(outdir, "package.json"),
-    `${JSON.stringify({ name: serverPkg.name, version: serverPkg.version, type: "module" }, null, 2)}\n`,
+    `${JSON.stringify(bundleManifest(serverPkg, installSh), null, 2)}\n`,
   );
   stageNodePtyNative(outdir, target);
   stageRuntimeScripts(outdir);

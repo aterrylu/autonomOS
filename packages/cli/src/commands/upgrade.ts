@@ -56,6 +56,7 @@ import {
   syncSupervisorUnit,
 } from "../lib/apply-bundle.js";
 import { readFleetReport, waitForIdleFleet } from "../lib/restart-gate.js";
+import { nodesToCheck, serviceNode } from "../lib/service-node.js";
 import { restoreStateFor } from "../lib/state-pair.js";
 import {
   makeReporter,
@@ -451,7 +452,13 @@ async function upgradeCommand(argv: readonly string[]): Promise<number> {
       : "Checking for updates...",
   );
 
+  // The restarted service runs on the node its unit recorded, which can
+  // differ from this shell's (nvm, volta, a brew switch): check both
+  // against the release's Node list (ADR-164, #587).
+  const nodes = nodesToCheck(serviceNode());
+
   const result = await performUpgrade({
+    nodes,
     bundleDir: install.bundleDir,
     currentVersion,
     platform,

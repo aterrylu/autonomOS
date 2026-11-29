@@ -26,7 +26,7 @@ import {
 } from "../provenance.js";
 
 // fileURLToPath, not import.meta.dirname: keeps this portable to any Node.
-// The suite also runs on the install floor (install.sh MIN_NODE, CI's
+// The suite also runs on the install floor (install.sh NODE_ACCEPTED, CI's
 // node-floor job) to prove the verifier works there.
 const FIX = join(
   dirname(fileURLToPath(import.meta.url)),
