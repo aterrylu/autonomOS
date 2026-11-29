@@ -88,7 +88,7 @@ describe("updateFlow helpers", () => {
       "- 🩹 fix",
       "",
       "---",
-      "📦 **Install / upgrade:** `curl -fsSL https://x/install.sh | sh`",
+      "📦 **Install / upgrade:** `curl -fsSL https://x/install.sh | bash`",
       "💾 **Manual download:** grab the tarball from the assets below (verify against SHA256SUMS)",
     ].join("\n");
     expect(inAppNotes(body)).toBe("- 🚀 new thing\n- 🩹 fix");
@@ -104,7 +104,7 @@ describe("updateFlow helpers", () => {
     // …while a footer-SHAPED stray line (no rule above it) still goes.
     expect(
       inAppNotes(
-        "- a fix\n📦 **Install / upgrade:** `curl … install.sh | sh`\n- b",
+        "- a fix\n📦 **Install / upgrade:** `curl … install.sh | bash`\n- b",
       ),
     ).toBe("- a fix\n- b");
   });

@@ -503,7 +503,7 @@ if [[ -t 1 && "${AUTONOMOS_NO_OPEN:-0}" != "1" ]]; then OPEN_FLAG="--open"; fi
 # A service file from a prior install means this run is an UPGRADE — restart
 # the supervised daemon into the freshly swapped bundle instead of re-running
 # install-service (which would refuse on the live daemon). This is what makes
-# re-running the curl|sh one-liner a supported upgrade path.
+# re-running the curl|bash one-liner a supported upgrade path.
 SERVICE_INSTALLED=0
 case "$(uname -s)" in
   Darwin) [[ -f "$HOME/Library/LaunchAgents/com.autonomos.daemon.plist" ]] && SERVICE_INSTALLED=1 ;;

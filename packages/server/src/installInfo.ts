@@ -177,7 +177,7 @@ export function resolveInstall(
       `No ${INSTALL_JSON} found in ${bundleDir} (or a source-mode marker in ` +
       `its parents) and the layout doesn't match a bundle install ` +
       `(<prefix>/share/autonomos).\n` +
-      `- Installed via curl|sh? Re-run the installer to record the marker.\n` +
+      `- Installed via curl|bash? Re-run the installer to record the marker.\n` +
       `- Deployed as a managed clone? Re-run scripts/install-source.sh.\n` +
       `- Running from a dev checkout? Update with: git pull && make prod`,
   );
