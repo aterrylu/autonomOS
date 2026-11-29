@@ -234,9 +234,10 @@ _check:
 	cd packages/dashboard && $(GIT_CLEAN_ENV) node_modules/.bin/vitest run $(VITEST_MAX_WORKERS)
 
 # The node:test suites: server, CLI and scripts, i.e. the code that runs on the
-# USER's Node. CI also runs this alone on the install floor (install.sh
-# MIN_NODE, the `node-floor` job in test.yml, ADR-163). It takes no slot of its
-# own: called from _check it already holds one, and CI skips the lock.
+# USER's Node. CI also runs this alone on the install floor (the first entry
+# of install.sh's NODE_ACCEPTED, the `node-floor` job in test.yml, ADR-163).
+# It takes no slot of its own: called from _check it already holds one, and
+# CI skips the lock.
 _node-tests:
 	$(GIT_CLEAN_ENV) env -u AUTONOMOS_LOAD_TEST $(TSX) --import ./scripts/test-home-sentinel.ts --test $(NODE_TEST_CONCURRENCY) $(NODE_TEST_TIMEOUT) $(NODE_TEST_FORCE_EXIT) packages/server/src/__tests__/*.test.ts packages/cli/src/__tests__/*.test.ts scripts/*.test.ts
 

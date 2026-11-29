@@ -25,7 +25,7 @@
 #
 # What it does:
 #   1. Detect OS+arch via uname
-#   2. Require node >= MIN_NODE (the bundle is a Node-runtime JS bundle, not a static binary)
+#   2. Require a supported node, NODE_ACCEPTED (the bundle is a Node-runtime JS bundle, not a static binary)
 #   3. Download autonomos-<platform>.tar.gz from the release
 #   4. Verify SHA256 against SHA256SUMS in the same release, then the release's
 #      signed build record (Sigstore provenance, ADR-126): the tarball must have
@@ -64,20 +64,26 @@ esac
 echo "[install] Detected platform: $PLATFORM"
 
 # ── node version check ────────────────────────────────────────────────────
-# A FLOOR ONLY — there is deliberately no upper bound. The bundle's one native
+# Supported LTS lines, with deliberately NO upper bound: the newest line's entry
+# accepts every later major (ADR-164 refuses only the gaps the bundled code
+# disclaims, 23.x, 24.0-24.14 and 25.x; it adds no ceiling). The bundle's one native
 # dependency (node-pty >= 1.1.0) is node-addon-api/N-API based, so its binary is
 # ABI stable across Node majors and keeps loading on Node releases that postdate
 # this installer. Do not reintroduce a ceiling or pin: the ERR_DLOPEN_FAILED
 # "compiled against a different Node.js version (NODE_MODULE_VERSION ...)" class
 # of bug came from the old nan-based node-pty@1.0.0, not from this check.
 #
-# The floor is a FULL version, compared on major.minor.patch (ADR-163): it is
-# the lowest Node that every dependency bundled into the server and the
-# provenance verifier declares in `engines.node` (the @sigstore packages need
-# ^22.22.2). scripts/node-version.test.ts fails if a bundled dependency's
-# engines range stops including it, and CI's node-floor job runs the suites on
-# exactly this version, reading it from the line below. Keep it one literal.
-MIN_NODE=22.22.2
+# The accepted Node versions (ADR-164, refining ADR-163): one full version
+# per supported LTS line, ascending. A Node is accepted at or above the entry
+# for its own major, or at or above the LAST entry (every later major). That
+# is exactly what the bundled @sigstore packages declare in `engines.node`
+# (^22.22.2 || ^24.15.0 || >=26.0.0), so 23.x, 24.0-24.14 and 25.x are refused.
+# This line is the ONE source: the release build copies it into the bundle (an
+# upgrade checks the target's copy, packages/server/src/nodeSupport.ts), CI's
+# node-floor job runs the suites on its first entry, and
+# scripts/node-version.test.ts fails if any bundled dependency's engines range
+# excludes a version it accepts. Keep it one literal line.
+NODE_ACCEPTED="22.22.2 24.15.0 26.0.0"
 
 # True when version $1 is lower than version $2 (both major.minor.patch;
 # a missing part counts as 0, a pre-release suffix is ignored).
@@ -94,7 +100,41 @@ version_lt() {
   return 1
 }
 
-NODE_INSTALL_HELP="Install the current Node.js LTS (any newer release works too):
+NODE_ACCEPTED_LAST=""
+for _entry in $NODE_ACCEPTED; do NODE_ACCEPTED_LAST=$_entry; done
+
+# What `node -p process.versions.node` prints: X.Y.Z, maybe a -pre suffix.
+# Anything else is refused before any arithmetic: `(( 10#garbage ))` is an
+# error that an `if` reads as false, which would ACCEPT it.
+NODE_VERSION_RE='^[0-9]+\.[0-9]+\.[0-9]+(-.*)?$'
+
+# True when NODE_ACCEPTED accepts version $1 (the twin of nodeAccepted() in
+# packages/server/src/nodeSupport.ts; the guard runs both on the same versions).
+node_accepted() {
+  [[ "$1" =~ $NODE_VERSION_RE ]] || return 1
+  local entry
+  if ! version_lt "$1" "$NODE_ACCEPTED_LAST"; then return 0; fi
+  for entry in $NODE_ACCEPTED; do
+    if (( 10#${1%%.*} == 10#${entry%%.*} )) && ! version_lt "$1" "$entry"; then
+      return 0
+    fi
+  done
+  return 1
+}
+
+# "22.22.2+, 24.15+ or 26+" (the same text as nodeAcceptedText()).
+NODE_LTS_TEXT=""
+for _entry in $NODE_ACCEPTED; do
+  _shown=${_entry%.0}
+  _shown=${_shown%.0}+
+  if [[ -z "$NODE_LTS_TEXT" ]]; then NODE_LTS_TEXT=$_shown
+  elif [[ "$_entry" == "$NODE_ACCEPTED_LAST" ]]; then NODE_LTS_TEXT="$NODE_LTS_TEXT or $_shown"
+  else NODE_LTS_TEXT="$NODE_LTS_TEXT, $_shown"
+  fi
+done
+unset _entry _shown
+
+NODE_INSTALL_HELP="To install one:
 
   macOS:    brew install node
   Linux:    https://nodejs.org/en/download/package-manager"
@@ -102,7 +142,7 @@ NODE_INSTALL_HELP="Install the current Node.js LTS (any newer release works too)
 if [[ "${SKIP_NODE_CHECK:-0}" != "1" ]]; then
   if ! command -v node >/dev/null 2>&1; then
     cat >&2 <<EOF
-Error: Node.js $MIN_NODE or newer is required.
+Error: Node.js is required: an LTS release, $NODE_LTS_TEXT.
 
 The autonomOS bundle is a Node-runtime JS application (the static-binary path
 is blocked on a Bun/node-pty ABI issue, tracked separately).
@@ -110,11 +150,18 @@ $NODE_INSTALL_HELP
 EOF
     exit 1
   fi
-  NODE_VERSION=$(node -p 'process.versions.node')
-  if version_lt "$NODE_VERSION" "$MIN_NODE"; then
+  NODE_VERSION=$(node -p 'process.versions.node') || {
+    echo "Error: node is on PATH but failed to run ($(command -v node))." >&2
+    exit 1
+  }
+  if [[ ! "$NODE_VERSION" =~ $NODE_VERSION_RE ]]; then
+    echo "Error: couldn't read the Node.js version (\`node -p process.versions.node\` printed '$NODE_VERSION'). Use an LTS release: $NODE_LTS_TEXT." >&2
+    exit 1
+  fi
+  if ! node_accepted "$NODE_VERSION"; then
     cat >&2 <<EOF
-Error: Node.js $MIN_NODE or newer is required (found v$NODE_VERSION).
-Node 20, and Node 22 releases before $MIN_NODE, are no longer supported.
+Error: autonomOS doesn't support Node.js v$NODE_VERSION.
+Use an LTS release: $NODE_LTS_TEXT. The code autonomOS bundles supports only those.
 $NODE_INSTALL_HELP
 EOF
     exit 1
@@ -290,7 +337,7 @@ EOF
 else
   if ! command -v node >/dev/null 2>&1; then
     provenance_refuse "node is needed to check the signed build record." \
-      "Install Node $MIN_NODE or newer (the server needs it too), then re-run."
+      "Install a Node.js LTS release ($NODE_LTS_TEXT; the server needs it too), then re-run."
   fi
   VERIFIER="$TMP/verify-provenance.mjs"
   SELF="${BASH_SOURCE[0]:-}"

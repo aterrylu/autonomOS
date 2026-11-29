@@ -5,6 +5,13 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
+import {
+  bundleManifest,
+  nodeAccepted,
+  nodeAcceptedFromInstallSh,
+  nodeAcceptedText,
+  readBundleNodeAccepted,
+} from "../packages/server/src/nodeSupport.ts";
 
 /**
  * ADR-163: what we test is what we ship. The release build ran on
@@ -15,14 +22,15 @@ import { fileURLToPath } from "node:url";
  * Two Node versions are allowed in CI, and each has ONE source of truth:
  *   - the primary, `.node-version` (a bare major), read by every setup-node
  *     step through `node-version-file: .node-version`;
- *   - the install floor, `MIN_NODE` in scripts/install.sh (a full version:
- *     the bundle runs on the user's own Node, ADR-154), read at run time by
- *     the `node-floor` job's `floor` step and passed as
- *     `${{ steps.floor.outputs.version }}`.
+ *   - the install floor, the first entry of `NODE_ACCEPTED` in
+ *     scripts/install.sh (full versions: the bundle runs on the user's own
+ *     Node, ADR-154), read at run time by the `node-floor` job's `floor` step
+ *     and passed as `${{ steps.floor.outputs.version }}`.
  * Any other value (a floating alias, a literal version, a matrix expression)
  * fails here. So does a dependency bundled into the release whose
- * `engines.node` excludes the floor: install.sh would accept a Node that the
- * code it installs says it doesn't support.
+ * `engines.node` excludes ANY version install.sh accepts (ADR-164): install.sh
+ * would accept a Node that the code it installs says it doesn't support. The
+ * same list rides in the bundle, so an upgrade checks it too.
  */
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -36,7 +44,6 @@ function readWorkflow(file: string): string {
 
 const PRIMARY_FILE = ".node-version";
 const FLOOR_EXPR = "${{ steps.floor.outputs.version }}";
-const MIN_NODE_LINE = /^MIN_NODE=(.*)$/gm;
 /** The bundle's entry is the CLI (packages/server/build/build-binary.ts); the
  *  provenance verifier's entry lives in the server package it depends on. */
 const BUNDLE_ROOT = join(ROOT, "packages", "cli");
@@ -242,55 +249,146 @@ function bundledPackages(): Array<{ id: string; engines?: string }> {
   return [...seen.values()];
 }
 
-describe("one pinned Node for tests and release, and a floor that matches the bundle (ADR-163)", () => {
+/** The list as an npm `engines.node` range, for messages. */
+function engineRange(accepted: readonly string[]): string {
+  return accepted.map((e, i) => (i === accepted.length - 1 ? `>=${e}` : `^${e}`)).join(" || ");
+}
+
+/** What a broken shim might print instead of a version: both checks must refuse. */
+const MALFORMED = ["", " ", "garbage", "abc.def", "v26.0.0", "26", "26.x", "22.22.2.1", "1e3", "0x1A.0.0"];
+
+/** The Node versions worth asking about: each major's ends, and both sides of every entry. */
+function probes(accepted: readonly string[], top: number): string[] {
+  const out = new Set<string>();
+  for (let m = 18; m <= top; m++) for (const v of [`${m}.0.0`, `${m}.999.999`]) out.add(v);
+  for (const e of accepted) {
+    const [a, b, c] = parseVersion(e);
+    out.add(e);
+    if (c > 0) out.add(`${a}.${b}.${c - 1}`);
+    if (b > 0) out.add(`${a}.${b - 1}.999`);
+    out.add(`${a}.${b}.${c + 1}`);
+    out.add(`${a}.${b + 1}.0`);
+  }
+  return [...out].sort((x, y) => cmp(parseVersion(x), parseVersion(y)));
+}
+
+/** install.sh's REAL node check, sliced out (running the whole script would
+ *  download a release), run under /bin/bash against a fake `node`. */
+function installShCheck(installSh: string) {
+  const start = installSh.indexOf("\nNODE_ACCEPTED=");
+  const end = installSh.indexOf("\nfi\n", installSh.indexOf('if [[ "${SKIP_NODE_CHECK:-0}" != "1" ]]', start));
+  assert.ok(start > 0 && end > start, "couldn't find install.sh's node check block");
+  const check = `${installSh.slice(start, end)}\nfi\necho NODE_CHECK_PASSED\n`;
+  const bin = mkdtempSync(join(tmpdir(), "node-floor-check-"));
+  const fakeNode = join(bin, "node");
+  // Just the definitions (NODE_ACCEPTED through the text loop), for calling
+  // node_accepted directly.
+  const functions = installSh.slice(start, installSh.indexOf("\nNODE_INSTALL_HELP=", start));
+  return {
+    functions,
+    run(reported: string) {
+      writeFileSync(fakeNode, `#!/bin/sh\nprintf '%s\\n' '${reported}'\n`, { mode: 0o755 });
+      // /bin/bash: macOS runs install.sh under bash 3.2.
+      const r = spawnSync("/bin/bash", ["-c", check], { encoding: "utf8", env: { PATH: `${bin}:/usr/bin:/bin` } });
+      return { ok: r.status === 0 && r.stdout.includes("NODE_CHECK_PASSED"), stderr: r.stderr };
+    },
+    done: () => rmSync(bin, { recursive: true, force: true }),
+  };
+}
+
+describe("one pinned Node for tests and release, and an accepted set that matches the bundle (ADR-163, ADR-164)", () => {
   const primaryRaw = readFileSync(join(ROOT, PRIMARY_FILE), "utf8");
   const primary = Number(primaryRaw.trim());
   const installSh = readFileSync(INSTALL_SH, "utf8");
-  const minNodeLines = [...installSh.matchAll(MIN_NODE_LINE)];
-  const floor = minNodeLines[0]?.[1] ?? "";
+  let accepted: string[] = [];
+  let acceptedError = "";
+  try {
+    accepted = nodeAcceptedFromInstallSh(installSh);
+  } catch (e) {
+    acceptedError = (e as Error).message;
+  }
+  const floor = accepted[0] ?? "";
 
   it(`${PRIMARY_FILE} is one bare major`, () => {
     assert.match(primaryRaw, /^[0-9]+\n?$/, `${PRIMARY_FILE} must be a single major, e.g. "26"`);
   });
 
-  it("install.sh declares MIN_NODE once, as a full version at or below the primary", () => {
-    assert.equal(minNodeLines.length, 1, "scripts/install.sh needs exactly one MIN_NODE= line (bash honors the last)");
-    assert.match(floor, /^\d+\.\d+\.\d+$/, `MIN_NODE=${floor} must be <major>.<minor>.<patch>`);
-    assert.ok(parseVersion(floor)[0] <= primary, `MIN_NODE ${floor} is above ${PRIMARY_FILE} ${primary}`);
+  it("install.sh declares NODE_ACCEPTED once: full versions, one per major, the floor at or below the primary", () => {
+    assert.equal(acceptedError, "", acceptedError);
+    assert.ok(parseVersion(floor)[0] <= primary, `the floor ${floor} is above ${PRIMARY_FILE} ${primary}`);
+    assert.ok(nodeAccepted(`${primary}.0.0`, accepted) || nodeAccepted(`${primary}.999.999`, accepted), `install.sh refuses every Node ${primary} (${PRIMARY_FILE}): the tests would run on a Node users can't install with`);
   });
 
-  it("install.sh's node check refuses below MIN_NODE on the full version, and says what to install", () => {
-    // The REAL check, sliced out of install.sh (running the whole script would
-    // download a release), against a fake `node` that reports each version.
-    const start = installSh.indexOf("\nMIN_NODE=");
-    const end = installSh.indexOf("\nfi\n", installSh.indexOf('if [[ "${SKIP_NODE_CHECK:-0}" != "1" ]]', start));
-    assert.ok(start > 0 && end > start, "couldn't find install.sh's node check block");
-    const check = `${installSh.slice(start, end)}\nfi\necho NODE_CHECK_PASSED\n`;
-    const bin = mkdtempSync(join(tmpdir(), "node-floor-check-"));
+  it("install.sh's node check accepts exactly the LTS lines, on the full version, and says what to install", () => {
+    const sh = installShCheck(installSh);
     try {
-      const fakeNode = join(bin, "node");
-      const run = (reported: string) => {
-        writeFileSync(fakeNode, `#!/bin/sh\necho ${reported}\n`, { mode: 0o755 });
-        // /bin/bash: macOS runs install.sh under bash 3.2.
-        const r = spawnSync("/bin/bash", ["-c", check], {
-          encoding: "utf8",
-          env: { PATH: `${bin}:/usr/bin:/bin` },
-        });
-        return { ok: r.status === 0 && r.stdout.includes("NODE_CHECK_PASSED"), stderr: r.stderr };
-      };
-      // A string or major-only compare gets 22.9.10 and 22.100.0 wrong.
-      for (const v of ["20.20.2", "22.0.0", "22.9.10", "22.22.1"]) {
-        const r = run(v);
-        assert.equal(r.ok, false, `install.sh accepted Node ${v} (floor ${floor})`);
-        assert.match(r.stderr, new RegExp(`Node\\.js ${floor.replace(/\./g, "\\.")} or newer is required \\(found v${v.replace(/\./g, "\\.")}\\)`));
+      const text = nodeAcceptedText(accepted);
+      // A string or major-only compare gets 22.9.10 and 22.100.0 wrong; the
+      // odd majors and 24 below 24.15 are the gaps sigstore disclaims.
+      for (const v of ["20.20.2", "22.0.0", "22.9.10", "22.22.1", "23.11.1", "24.0.0", "24.14.1", "25.4.0"]) {
+        const r = sh.run(v);
+        assert.equal(r.ok, false, `install.sh accepted Node ${v} (NODE_ACCEPTED ${accepted.join(" ")})`);
+        assert.ok(r.stderr.includes(`doesn't support Node.js v${v}.`), `no "doesn't support" line for ${v}: ${r.stderr}`);
+        assert.ok(r.stderr.includes(`Use an LTS release: ${text}`), `the refusal doesn't name the LTS lines: ${r.stderr}`);
         assert.match(r.stderr, /brew install node/, "the refusal doesn't say what to install");
       }
-      for (const v of [floor, "22.22.10", "22.100.0", "24.15.0", "26.3.1", "27.0.0-pre"]) {
-        const r = run(v);
-        assert.equal(r.ok, true, `install.sh refused Node ${v} (floor ${floor}): ${r.stderr}`);
+      for (const v of MALFORMED) {
+        const r = sh.run(v);
+        assert.equal(r.ok, false, `install.sh accepted a node that printed "${v}"`);
+        assert.ok(r.stderr.includes("couldn't read the Node.js version"), `no "couldn't read" line for "${v}": ${r.stderr}`);
+      }
+      for (const v of [floor, "22.22.10", "22.100.0", "24.15.0", "24.100.0", "26.0.0", "26.3.1", "27.0.0-pre"]) {
+        const r = sh.run(v);
+        assert.equal(r.ok, true, `install.sh refused Node ${v}: ${r.stderr}`);
       }
     } finally {
-      rmSync(bin, { recursive: true, force: true });
+      sh.done();
+    }
+  });
+
+  it("install.sh's bash check and the upgrade's nodeAccepted() agree on every version that matters", () => {
+    const sh = installShCheck(installSh);
+    try {
+      // node_accepted itself, not the format pre-check in front of it: the
+      // function is what the TS twin mirrors.
+      const differ = [...probes(accepted, primary + 2), ...MALFORMED, "24.15.0-rc.1"].filter((v) => {
+        const r = spawnSync("/bin/bash", ["-c", `${sh.functions}\nnode_accepted "$1"`, "_", v], { encoding: "utf8" });
+        return (r.status === 0) !== nodeAccepted(v, accepted);
+      });
+      assert.deepEqual(differ, [], "install.sh and packages/server/src/nodeSupport.ts disagree on these");
+    } finally {
+      sh.done();
+    }
+    assert.ok(MALFORMED.every((v) => !nodeAccepted(v, accepted)), "nodeAccepted() accepted a malformed version");
+  });
+
+  it("the refusal names the LTS lines the way install.sh does", () => {
+    assert.equal(nodeAcceptedText(["22.22.2", "24.15.0", "26.0.0"]), "22.22.2+, 24.15+ or 26+");
+    assert.equal(nodeAcceptedText(["26.0.0"]), "26+");
+    assert.equal(engineRange(["22.22.2", "24.15.0", "26.0.0"]), "^22.22.2 || ^24.15.0 || >=26.0.0");
+  });
+
+  it("the release bundle carries install.sh's list, and the upgrade reads it back", () => {
+    const build = readFileSync(join(ROOT, "packages", "server", "build", "build-binary.ts"), "utf8");
+    assert.match(
+      build,
+      /^\s*writeFileSync\(\s*resolve\(outdir, "package\.json"\),\s*`\$\{JSON\.stringify\(bundleManifest\(/m,
+      "build-binary.ts doesn't write bundleManifest() as the bundle's package.json",
+    );
+    const dir = mkdtempSync(join(tmpdir(), "node-accepted-bundle-"));
+    try {
+      writeFileSync(join(dir, "package.json"), JSON.stringify(bundleManifest({ name: "x", version: "1.0.0" }, installSh)));
+      assert.deepEqual(readBundleNodeAccepted(dir), accepted);
+      // Only a MISSING key means "a release from before the list": a
+      // package.json that can't be parsed is never read as "nothing to check".
+      writeFileSync(join(dir, "package.json"), JSON.stringify({ name: "x", version: "0.1.0" }));
+      assert.equal(readBundleNodeAccepted(dir), null);
+      writeFileSync(join(dir, "package.json"), "{ not json");
+      assert.throws(() => readBundleNodeAccepted(dir), SyntaxError);
+      rmSync(join(dir, "package.json"));
+      assert.throws(() => readBundleNodeAccepted(dir), /ENOENT/);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
     }
   });
 
@@ -341,12 +439,12 @@ describe("one pinned Node for tests and release, and a floor that matches the bu
         const lines = jobs.get(s.job) ?? [];
         const before = lines.slice(0, lines.findIndex((l) => l.includes(FLOOR_EXPR))).join("\n");
         assert.match(before, /id:\s*floor\b/, `${f}:${s.line}: job ${s.job} has no earlier step with id: floor`);
-        assert.match(before, /MIN_NODE=.*scripts\/install\.sh/, `${f}: job ${s.job}'s floor step doesn't read MIN_NODE from scripts/install.sh`);
+        assert.match(before, /NODE_ACCEPTED=.*scripts\/install\.sh/, `${f}: job ${s.job}'s floor step doesn't read NODE_ACCEPTED from scripts/install.sh`);
       }
     }
   });
 
-  it("test.yml's node-floor job exists, always runs, and extracts exactly MIN_NODE", () => {
+  it("test.yml's node-floor job exists, always runs, and extracts exactly the floor", () => {
     const job = jobsOf(readWorkflow("test.yml")).get("node-floor");
     assert.ok(job, "test.yml has no node-floor job: nothing tests the oldest Node install.sh accepts");
     const text = job.join("\n");
@@ -358,7 +456,7 @@ describe("one pinned Node for tests and release, and a floor that matches the bu
     const sed = text.match(/^\s*version=\$\((sed -n .* scripts\/install\.sh)\)$/m);
     assert.ok(sed, "node-floor's floor step has no `version=$(sed -n … scripts/install.sh)` line");
     const got = execFileSync("bash", ["-c", sed[1]], { cwd: ROOT, encoding: "utf8" }).trim();
-    assert.equal(got, floor, "node-floor's sed doesn't extract install.sh's MIN_NODE");
+    assert.equal(got, floor, "node-floor's sed doesn't extract NODE_ACCEPTED's first entry");
   });
 
   it("the release build and the test suite both run on the primary", () => {
@@ -412,15 +510,18 @@ describe("one pinned Node for tests and release, and a floor that matches the bu
     assert.throws(() => satisfies("22.22.2", ">=22.0.0-rc.1"), /unsupported/);
   });
 
-  it("every bundled dependency's engines.node includes MIN_NODE", () => {
+  it("every version install.sh accepts is in every bundled dependency's engines.node", () => {
     const pkgs = bundledPackages();
-    // Precondition: the walk reached the deps the floor exists for.
+    // Precondition: the walk reached the deps the list exists for.
     assert.ok(pkgs.length > 50, `only ${pkgs.length} bundled packages found: is bun install done?`);
     assert.ok(pkgs.some((p) => p.id.startsWith("@sigstore/verify@")), "the walk didn't reach @sigstore/verify");
+    const versions = probes(accepted, primary + 2).filter((v) => nodeAccepted(v, accepted));
+    assert.ok(versions.includes(floor) && versions.length > 10, `precondition: only ${versions.length} accepted probes`);
     const excluded = pkgs.flatMap((p) => {
       if (!p.engines) return [];
       try {
-        return satisfies(floor, p.engines) ? [] : [`${p.id} (engines.node "${p.engines}")`];
+        const out = versions.filter((v) => !satisfies(v, p.engines as string));
+        return out.length ? [`${p.id} (engines.node "${p.engines}") excludes ${out.join(", ")}`] : [];
       } catch (e) {
         return [`${p.id}: can't read engines.node "${p.engines}" (${(e as Error).message})`];
       }
@@ -428,8 +529,26 @@ describe("one pinned Node for tests and release, and a floor that matches the bu
     assert.deepEqual(
       excluded,
       [],
-      `install.sh accepts Node ${floor}, but these bundled packages don't support it:\n  ${excluded.join("\n  ")}\n` +
-        "Raise MIN_NODE in scripts/install.sh to a version every range includes (ADR-163).",
+      `install.sh accepts Node ${engineRange(accepted)}, but these bundled packages don't support all of it:\n  ${excluded.join("\n  ")}\n` +
+        "Narrow NODE_ACCEPTED in scripts/install.sh to what every range includes (ADR-164).",
+    );
+  });
+
+  it("@types/node is the floor's major in every package that declares it", () => {
+    const declared = readdirSync(join(ROOT, "packages")).flatMap((p) => {
+      const pj = JSON.parse(readFileSync(join(ROOT, "packages", p, "package.json"), "utf8"));
+      const spec: string | undefined = pj.devDependencies?.["@types/node"] ?? pj.dependencies?.["@types/node"];
+      return spec === undefined ? [] : [{ pkg: p, spec }];
+    });
+    assert.ok(declared.length >= 3, `precondition: only ${declared.length} packages declare @types/node`);
+    const major = parseVersion(floor)[0];
+    // The major only (`^22`, `^22.20.7` and `22.x` all pass): types newer than
+    // the floor let code compile against APIs the floor's Node doesn't have.
+    const bad = declared.filter(({ spec }) => spec.match(/^[\^~]?\s*(\d+)(?:\.(?:\d+|x)){0,2}$/)?.[1] !== String(major));
+    assert.deepEqual(
+      bad.map(({ pkg, spec }) => `packages/${pkg}: @types/node "${spec}"`),
+      [],
+      `@types/node must be ^${major} (the floor, ${floor}), as one major range`,
     );
   });
 });

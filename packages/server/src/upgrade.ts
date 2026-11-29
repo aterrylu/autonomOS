@@ -38,6 +38,7 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, sep } from "node:path";
 import { type InstallInfo, writeInstallJson } from "./installInfo.js";
+import { bundleNodeRefusal, type NodeRuntime } from "./nodeSupport.js";
 import {
   type ProvenanceResult,
   verifyReleaseProvenance,
@@ -149,6 +150,14 @@ export type UpgradeOptions = {
   beforeSwap?: () => Promise<
     { proceed: true } | { proceed: false; message: string }
   >;
+  /**
+   * Every Node that will run the new bundle, each checked against the
+   * release's own accepted list before the swap (ADR-164). The in-app job
+   * runs on the server's node; a shell `autonomos upgrade` also passes the
+   * installed service's node when it differs (packages/cli service-node.ts).
+   * Default: this process's.
+   */
+  nodes?: NodeRuntime[];
   /** Test seam for the provenance check. Default: the real one. */
   verifyProvenance?: typeof verifyReleaseProvenance;
   /**
@@ -408,6 +417,22 @@ export async function performUpgrade(
             ? "a bundle with no readable version"
             : `v${bundleVersion}`
         }, so it wasn't installed. A release's bundle always matches its tag; please report this.`,
+      };
+    }
+
+    // The release names the Node versions it runs on (install.sh's
+    // NODE_ACCEPTED, copied in at build, ADR-164). Refuse before anything
+    // changes: install.sh would have refused it too (#587). An unreadable
+    // list refuses; a release built before the list existed declares none.
+    const refusal = bundleNodeRefusal(
+      newDir,
+      opts.nodes ?? [{ version: process.versions.node }],
+    );
+    if (refusal) {
+      rmSync(newDir, { recursive: true, force: true });
+      return {
+        status: "error",
+        message: `v${releaseVersion} wasn't installed: ${refusal} Nothing changed; the current version keeps running.`,
       };
     }
 

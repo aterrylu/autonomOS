@@ -37,7 +37,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       # node-pty >= 1.1.0 is node-addon-api (N-API) based: its binary is ABI
       # stable across Node majors, so the bundle this job ships runs on every
-      # Node >= MIN_NODE and on future releases. (The old 1.0.0 nan binding
+      # Node install.sh accepts (NODE_ACCEPTED) and on future releases. (The old 1.0.0 nan binding
       # forced a Node 22 pin here, and that pin is what produced bundles that
       # died with ERR_DLOPEN_FAILED on a user's newer Node.) The artifact is
       # not tied to the build's Node, but the build still runs on the SAME
