@@ -10,7 +10,7 @@
  */
 
 import { accessSync, constants, readFileSync } from "node:fs";
-import { basename, join } from "node:path";
+import { join } from "node:path";
 import {
   findInstalledService,
   type InstalledService,
@@ -56,8 +56,13 @@ export function serviceNode(
       : parseSystemdUserUnit(unit);
   if (!params)
     return { kind: "unknown", reason: `can't parse ${svc.serviceFile}` };
-  const first = params.programArgs[0] ?? "";
-  const path = /^node(\.exe)?$/.test(basename(first))
+  // install-service writes `[execPath, script, "start", …]` when node runs a
+  // script (execPath may be `nodejs`, `node22`, …: never test its name), and
+  // `[program, "start", …]` for a wrapper that execs `node` from the unit's
+  // PATH (detectProgramArgs). The shape says which.
+  const [first = "", second] = params.programArgs;
+  const runsScript = second !== undefined && second !== "start";
+  const path = runsScript
     ? first
     : params.path
         .split(":")

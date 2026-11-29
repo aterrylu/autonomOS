@@ -90,6 +90,23 @@ describe("serviceNode", () => {
     });
   }
 
+  it("the recorded interpreter is used whatever it's named (nodejs, node22)", () => {
+    for (const exe of ["/usr/bin/nodejs", "/opt/n/bin/node22"]) {
+      const svc = unit(
+        "linux",
+        [exe, "/home/u/share/autonomos/index.js", "start", "--port=3100"],
+        "/usr/bin",
+      );
+      const { calls, runCmd } = fakeRun("22.22.2\n");
+      assert.deepEqual(serviceNode(svc, runCmd), {
+        kind: "found",
+        path: exe,
+        version: "22.22.2",
+      });
+      assert.equal(calls[0][0], exe);
+    }
+  });
+
   it("a wrapper program: the node on the unit's baked PATH, not the shell's", () => {
     const bin = tmp();
     mkdirSync(join(bin, "nodebin"));
