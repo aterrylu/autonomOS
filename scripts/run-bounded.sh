@@ -58,7 +58,12 @@ set +m
   # The sleep must die WITH this watchdog: left running, it would hold the
   # caller's stdout/stderr open for the whole bound, so anything reading the
   # run's output (lefthook) would wait the full bound after every run.
-  trap 'kill "$sleeper" 2>/dev/null; exit 0' TERM
+  # $sleeper is set before the trap and cleared after each wait: a TERM can
+  # land before the first sleep starts (this runs under `set -u`, so an
+  # unset name printed "unbound variable" into the caller's output, #589),
+  # or after a sleep was reaped (its pid may already be someone else's).
+  sleeper=""
+  trap '[ -n "$sleeper" ] && kill "$sleeper" 2>/dev/null; exit 0' TERM
   # Count the bound in 1s steps and leave as soon as the runner is gone: one
   # long sleep outlived a runner killed with SIGKILL (no trap), holding the
   # lock's fd and the caller's output for the whole bound.
@@ -68,6 +73,7 @@ set +m
     sleep 1 &
     sleeper=$!
     wait "$sleeper"
+    sleeper=""
     left=$((left - 1))
   done
   kill -0 "$pid" 2>/dev/null || exit 0
