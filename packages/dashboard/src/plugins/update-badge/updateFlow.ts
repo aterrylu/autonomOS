@@ -247,7 +247,7 @@ export function activeStepIndex(
 // ── release notes as shown IN the dialog ─────────────────────────────────
 
 /** Release bodies end with a how-to-install footer written for GitHub
- *  ("Install / upgrade: curl … | sh", "grab … from the assets below"). Inside
+ *  ("Install / upgrade: curl … | bash", "grab … from the assets below"). Inside
  *  the update dialog that tells you to update some other way and points at
  *  assets that aren't there, so it's cut: from the last horizontal rule when
  *  what follows is install instructions, plus a stray footer line of exactly

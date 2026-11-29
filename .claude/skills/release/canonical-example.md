@@ -119,7 +119,7 @@ Codex agents now behave like Claude Code agents in autonomOS — same dashboard,
 
 ---
 
-📦 **Install:** `curl -fsSL https://raw.githubusercontent.com/aterrylu/autonomOS/main/scripts/install.sh | sh && autonomos start`
+📦 **Install:** `curl -fsSL https://raw.githubusercontent.com/aterrylu/autonomOS/main/scripts/install.sh | bash && autonomos start`
 🖥️ **Desktop app:** download the universal DMG from the assets below
 🔄 **Auto-update users (v0.2.0):** the desktop app will update itself on next launch
 
@@ -140,7 +140,7 @@ stable boilerplate:
 ```markdown
 ---
 
-📦 **Install:** `curl -fsSL https://raw.githubusercontent.com/aterrylu/autonomOS/main/scripts/install.sh | sh && autonomos start`
+📦 **Install:** `curl -fsSL https://raw.githubusercontent.com/aterrylu/autonomOS/main/scripts/install.sh | bash && autonomos start`
 🖥️ **Desktop app:** download the universal DMG from the assets below
 🔄 **Auto-update users (v<PREV>):** the desktop app will update itself on next launch
 

@@ -175,7 +175,7 @@ Stable boilerplate every release — fully fixed, nothing in it varies per relea
 ```markdown
 ---
 
-📦 **Install / upgrade:** `curl -fsSL https://raw.githubusercontent.com/aterrylu/autonomOS/main/scripts/install.sh | sh && autonomos start`
+📦 **Install / upgrade:** `curl -fsSL https://raw.githubusercontent.com/aterrylu/autonomOS/main/scripts/install.sh | bash && autonomos start`
 💾 **Manual download:** grab `autonomos-<os>-<arch>.tar.gz` for your platform from the assets below (verify against `SHA256SUMS`)
 
 Thanks for using autonomOS! 💛
