@@ -5,6 +5,7 @@ import { matchTerminalKey } from "../shortcuts/terminalKeymap";
 import { restartingIds, THEMES, useStore } from "../store";
 import { deduplicatedOpen } from "../utils/deduplicatedOpen";
 import { hasPrimaryModifier, isMac } from "../utils/platform";
+import { clipboardWriteVerdict } from "./clipboardPolicy";
 import {
   ACK_GIVE_UP_MS,
   ACK_LATE_MS,
@@ -68,11 +69,17 @@ const MAX_RETRY_DELAY = 10000;
  *  ~16 frames, not ~19k). Attached terminals are never evicted. */
 const MAX_LIVE_TERMINALS = 8;
 
+/** What an OSC 52 clipboard write came to, for the pane's toast (ADR-166).
+ *  `failed` keeps the text so the toast can offer a click-to-copy retry: the
+ *  click is a fresh user gesture, which the write that failed didn't have. */
+export type ClipboardNotice =
+  | { kind: "copied"; text: string }
+  | { kind: "failed"; text: string }
+  | { kind: "blocked" };
+
 /** Per-mount copy-toast sink. Re-pointed on every attach; nulled on detach
  *  (the owning UI is gone). */
-export type ClipboardCopySink =
-  | ((info: { text: string; ok: boolean }) => void)
-  | null;
+export type ClipboardCopySink = ((notice: ClipboardNotice) => void) | null;
 
 const cache = new Map<string, LiveTerminal>();
 // Injectable backend factory — tests swap in a fake so cache-lifecycle logic
@@ -352,6 +359,19 @@ export class LiveTerminal {
   /** Until this time, terminal query replies are replay artifacts — drop
    *  them (see REPLAY_END_OSC). */
   private replayUntil = 0;
+  /** OSC 52 side of the replay boundary (ADR-166). Armed at onopen, cleared
+   *  ONLY when the end marker is parsed: unlike the reply window it has no
+   *  clock, because a slow replay (1MB over a remote link) outlives any cap,
+   *  and an old copy parsed after a cap would land on the clipboard. */
+  private clipboardReplay = false;
+  /** The server framed this replay with a begin marker, so an end marker is
+   *  coming. Without one (a server older than ?replayGeom), the clipboard
+   *  falls back to the reply window's clock. */
+  private replayFramed = false;
+  /** Replayed OSC 52 writes dropped this replay (debug breadcrumb). */
+  private droppedClipboardWrites = 0;
+  /** Last pointer/key press inside THIS pane (ADR-166 gesture gate). */
+  private lastGestureAt = Number.NEGATIVE_INFINITY;
 
   private userScrolledUp = false;
   private programmaticScroll = false;
@@ -378,6 +398,13 @@ export class LiveTerminal {
     this.host = document.createElement("div");
     this.host.style.width = "100%";
     this.host.style.height = "100%";
+    // Capture phase: seen before xterm's own handlers, whatever they do with
+    // the event, and only for presses inside this pane.
+    const markGesture = () => {
+      this.lastGestureAt = Date.now();
+    };
+    this.host.addEventListener("pointerdown", markGesture, true);
+    this.host.addEventListener("keydown", markGesture, true);
 
     const backend = backendFactory(
       {
@@ -388,7 +415,10 @@ export class LiveTerminal {
         theme: THEMES[useStore.getState().theme].terminal,
         scrollback: 10000,
       },
-      (info) => this.onClipboardCopy?.(info),
+      ({ text, ok }) =>
+        this.onClipboardCopy?.({ kind: ok ? "copied" : "failed", text }),
+      // Asked at PARSE time for every OSC 52 (ADR-166).
+      () => this.allowClipboardWrite(),
     );
     this.terminal = backend.terminal;
     this.fitAddon = backend.fitAddon;
@@ -457,7 +487,7 @@ export class LiveTerminal {
     this.terminal.onData((data) => {
       // xterm answering a query it parsed in the REPLAYED scrollback is not
       // input — sending it would type "1;2c" into the agent's prompt.
-      if (Date.now() < this.replayUntil && isTerminalReply(data)) {
+      if (this.isReplaying() && isTerminalReply(data)) {
         this.droppedReplies++;
         return;
       }
@@ -474,6 +504,7 @@ export class LiveTerminal {
       // strip with the rest black. NOT the end of the replay: the reply
       // window stays open until the end marker.
       if (data.startsWith(REPLAY_BEGIN_TOKEN)) {
+        this.replayFramed = true;
         const geom = parseReplayGeometry(data);
         if (geom) {
           this.terminal.resize(geom.cols, geom.rows);
@@ -486,6 +517,7 @@ export class LiveTerminal {
       // SAYS it understands binary acked frames ever gets one. Everything
       // typed before this point went as plain text, the old way.
       if (data.includes(INPUT_ACK_TOKEN)) this.ackMode = true;
+      this.endClipboardReplay();
       this.endReplayWindow();
       if (this.refitAfterReplay) {
         // Back to the pane's size. The cache is invalidated so the fit is
@@ -698,6 +730,48 @@ export class LiveTerminal {
         this.setConnection(this.lostState());
       }
     }
+  }
+
+  /** True while the bytes being parsed are the server's scrollback replay. */
+  private isReplaying(): boolean {
+    return Date.now() < this.replayUntil;
+  }
+
+  /** May an OSC 52 parsed NOW write the clipboard? (ADR-166) A live write
+   *  blocked on a visible pane tells the user; replay and hidden-pane drops
+   *  are silent (console.debug only). */
+  private allowClipboardWrite(): boolean {
+    const verdict = clipboardWriteVerdict({
+      replaying: this.isClipboardReplay(),
+      attached: this.attachedTo !== null,
+      msSinceGesture: Date.now() - this.lastGestureAt,
+    });
+    if (verdict === "apply") return true;
+    if (verdict === "replay") {
+      this.droppedClipboardWrites++;
+      return false;
+    }
+    console.debug(
+      `[terminal] session ${this.sessionId.slice(0, 8)}: clipboard write (OSC 52) blocked: ${verdict === "hidden" ? "pane not on screen" : "no recent click or key press in this pane"}`,
+    );
+    if (verdict === "no-gesture") this.onClipboardCopy?.({ kind: "blocked" });
+    return false;
+  }
+
+  private isClipboardReplay(): boolean {
+    if (!this.clipboardReplay) return false;
+    // A framed replay ends with its end marker, however long it takes.
+    return this.replayFramed || this.isReplaying();
+  }
+
+  private endClipboardReplay(): void {
+    this.clipboardReplay = false;
+    if (this.droppedClipboardWrites > 0) {
+      console.debug(
+        `[terminal] session ${this.sessionId.slice(0, 8)}: ignored ${this.droppedClipboardWrites} clipboard write${this.droppedClipboardWrites === 1 ? "" : "s"} (OSC 52) from the scrollback replay`,
+      );
+    }
+    this.droppedClipboardWrites = 0;
   }
 
   private endReplayWindow(): void {
@@ -1118,6 +1192,16 @@ export class LiveTerminal {
       // The full-scrollback replay starts now (first connect too — a page
       // reload replays exactly the same way).
       this.droppedReplies = 0;
+      // Armed in PARSE order, not now: xterm parses its write queue later, so
+      // a LIVE copy the old socket delivered may still be queued. An empty
+      // write's callback runs after everything queued before it and before
+      // this socket's replay frames (ADR-166).
+      this.terminal.write("", () => {
+        if (this.wsRef.current !== ws || this.disposed) return;
+        this.clipboardReplay = true;
+        this.replayFramed = false;
+        this.droppedClipboardWrites = 0;
+      });
       this.replayUntil =
         Date.now() +
         (serverSendsReplayMark

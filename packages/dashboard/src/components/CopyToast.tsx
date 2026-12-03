@@ -1,21 +1,22 @@
 /**
- * Transient confirmation that text was auto-copied to the clipboard via OSC 52.
- *
- * Claude Code's auto-copy-on-select is otherwise invisible — especially on a
- * remote (plain-HTTP) deployment where the copy goes through the execCommand
- * fallback. This floats a brief pill over the terminal pane so the user knows
- * something landed on their clipboard. Coalescing/auto-dismiss is owned by
- * useTerminal; this component is purely presentational.
+ * Transient pill over the terminal pane reporting what an OSC 52 clipboard
+ * write came to (ADR-166): copied, blocked (no recent press in the pane), or
+ * failed. A failed copy is a button: the browser refused the write for lack
+ * of a recent gesture, and clicking it IS that gesture. Coalescing and
+ * auto-dismiss are owned by useTerminal.
  */
 
-export interface CopyToastState {
-  /** Bumped on each show so React remounts the pill and re-runs the animation. */
-  id: number;
-  /** Number of characters (code points) copied. */
-  chars: number;
-  /** Whether the copy succeeded; false renders the failure variant. */
-  ok: boolean;
-}
+/** One toast at a time per pane. `id` is bumped on each show so React
+ *  remounts the pill and re-runs the entrance animation. */
+export type CopyToastState =
+  /** The OSC 52 write reached the clipboard (`chars` in code points). */
+  | { id: number; kind: "copied"; chars: number }
+  /** The write was refused (no user gesture: Safari, or plain HTTP after the
+   *  activation window). The toast is a button: clicking it is the gesture. */
+  | { id: number; kind: "failed"; text: string }
+  /** A live write was refused by ADR-166's gate: no recent click or key
+   *  press in this pane, so it wasn't the user's copy. */
+  | { id: number; kind: "blocked" };
 
 const STYLE_ID = "copy-toast-keyframes";
 if (typeof document !== "undefined" && !document.getElementById(STYLE_ID)) {
@@ -32,29 +33,55 @@ if (typeof document !== "undefined" && !document.getElementById(STYLE_ID)) {
 
 interface CopyToastProps {
   toast: CopyToastState | null;
+  /** Click-to-copy for a failed toast. Called synchronously in the click
+   *  handler, so the browser counts the click as the copy's gesture. */
+  onRetry?: (text: string) => void;
 }
 
-export function CopyToast({ toast }: CopyToastProps) {
+const PILL =
+  "absolute right-3 bottom-12 z-10 flex items-center gap-1.5 rounded-md border border-border bg-card px-2.5 py-1 text-xs font-medium text-foreground shadow-lg";
+const ENTER = { animation: "copy-toast-in 140ms ease-out" };
+const OK_COLOR = "#73c991";
+const WARN_COLOR = "#ea6c73";
+
+export function CopyToast({ toast, onRetry }: CopyToastProps) {
   if (!toast) return null;
-  const { id, chars, ok } = toast;
+  if (toast.kind === "failed") {
+    const { text } = toast;
+    return (
+      // A real button: clicking it is the user gesture the original write
+      // lacked. bottom-12 (not bottom-3) stacks above the UsageQueueButton.
+      <button
+        key={toast.id}
+        type="button"
+        onClick={() => onRetry?.(text)}
+        className={`${PILL} cursor-pointer hover:bg-accent`}
+        style={ENTER}
+      >
+        <span aria-hidden="true" style={{ color: WARN_COLOR }}>
+          ⚠
+        </span>
+        <span>Copy failed · click to copy</span>
+      </button>
+    );
+  }
+  const ok = toast.kind === "copied";
   return (
     // <output> carries an implicit role="status" + polite live region, so the
-    // copy confirmation is announced to screen readers without an explicit role.
+    // notice is announced to screen readers without an explicit role.
     <output
       // key remounts the element each time so the entrance animation replays.
-      key={id}
-      // bottom-12 (not bottom-3) so the toast stacks above the persistent
-      // UsageQueueButton, which owns the bottom-right corner.
-      className="pointer-events-none absolute right-3 bottom-12 z-10 flex items-center gap-1.5 rounded-md border border-border bg-card px-2.5 py-1 text-xs font-medium text-foreground shadow-lg"
-      style={{ animation: "copy-toast-in 140ms ease-out" }}
+      key={toast.id}
+      className={`pointer-events-none ${PILL}`}
+      style={ENTER}
     >
-      <span aria-hidden="true" style={{ color: ok ? "#73c991" : "#ea6c73" }}>
+      <span aria-hidden="true" style={{ color: ok ? OK_COLOR : WARN_COLOR }}>
         {ok ? "✓" : "⚠"}
       </span>
       <span>
-        {ok
-          ? `Copied ${chars.toLocaleString()} char${chars === 1 ? "" : "s"}`
-          : "Copy failed"}
+        {toast.kind === "copied"
+          ? `Copied ${toast.chars.toLocaleString()} char${toast.chars === 1 ? "" : "s"}`
+          : "Clipboard write blocked: select text to copy"}
       </span>
     </output>
   );

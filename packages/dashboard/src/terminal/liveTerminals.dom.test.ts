@@ -401,6 +401,67 @@ describe("liveTerminals keep-alive cache", () => {
     expect(backends[0].disposed).toBe(true);
   });
 
+  it("a LIVE OSC 52 still unparsed when a reconnect opens is applied, not taken for replay (ADR-166)", () => {
+    // xterm parses its write queue later than the socket delivers. Model that
+    // with a queue flushed by hand: "OSC52:" chunks ask the clipboard gate,
+    // OSC 7777 chunks run the marker handler the pane registered.
+    const queue: [string, (() => void) | undefined][] = [];
+    const verdicts: boolean[] = [];
+    let gate: (() => boolean) | undefined;
+    let marker: ((data: string) => boolean) | undefined;
+    _setBackendFactoryForTesting((_opts, _onCopy, shouldApply) => {
+      const b = makeFakeBackend();
+      backends.push(b);
+      gate = shouldApply;
+      const parser = b.terminal.parser as unknown as {
+        registerOscHandler: (id: number, cb: (d: string) => boolean) => unknown;
+      };
+      const register = parser.registerOscHandler;
+      parser.registerOscHandler = (id, cb) => {
+        if (id === 7777) marker = cb;
+        return register(id, cb);
+      };
+      (b.terminal as unknown as { write: unknown }).write = (
+        data: string,
+        cb?: () => void,
+      ) => queue.push([data, cb]);
+      return b;
+    });
+    const flush = () => {
+      while (queue.length) {
+        const [data, cb] = queue.shift()!;
+        if (data.startsWith("OSC52:")) verdicts.push(gate?.() ?? true);
+        else if (data.startsWith("7777:")) marker?.(data.slice(5));
+        cb?.();
+      }
+    };
+    vi.useFakeTimers();
+    try {
+      const { container } = mount("s1");
+      const ws1 = FakeWebSocket.instances[0];
+      ws1.onopen?.();
+      ws1.onmessage?.({ data: "7777:autonomos-replay-begin;cols=80;rows=24" });
+      ws1.onmessage?.({ data: "OSC52:replayed" });
+      ws1.onmessage?.({ data: "7777:autonomos-replay-end" });
+      flush();
+      expect(verdicts).toEqual([false]); // the replayed copy is dropped
+      // The user presses in the pane; the agent answers with a LIVE copy
+      // that is delivered but not yet parsed when the link blips.
+      container.firstElementChild?.dispatchEvent(new Event("pointerdown"));
+      ws1.onmessage?.({ data: "OSC52:live" });
+      ws1.onclose?.({ code: 1006 });
+      vi.advanceTimersByTime(1100);
+      FakeWebSocket.instances[1].onopen?.();
+      flush();
+      expect(
+        verdicts,
+        "a live copy queued before the reconnect was dropped as replay",
+      ).toEqual([false, true]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("reconnect resets the terminal before the server's full replay (no duplicate history)", () => {
     vi.useFakeTimers();
     try {

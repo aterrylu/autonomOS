@@ -1,6 +1,9 @@
 /** How long the copy-confirmation toast stays visible before auto-dismiss. */
 export const COPY_TOAST_DISPLAY_MS = 2000;
 
+/** A failed copy's toast is a click-to-copy button: long enough to reach. */
+export const COPY_TOAST_FAILED_DISPLAY_MS = 8000;
+
 /**
  * Claude Code re-emits OSC 52 several times while a selection stays live during
  * streaming (it re-syncs the selection to the clipboard). Suppress a repeat
