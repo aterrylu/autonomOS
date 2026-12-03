@@ -404,6 +404,9 @@ export class LiveTerminal {
       this.lastGestureAt = Date.now();
     };
     this.host.addEventListener("pointerdown", markGesture, true);
+    // A drag's END too: Claude Code copies when the selection is released,
+    // and a careful selection can take longer than the window.
+    this.host.addEventListener("pointerup", markGesture, true);
     this.host.addEventListener("keydown", markGesture, true);
 
     const backend = backendFactory(

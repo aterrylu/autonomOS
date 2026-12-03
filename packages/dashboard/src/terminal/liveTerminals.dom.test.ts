@@ -401,10 +401,11 @@ describe("liveTerminals keep-alive cache", () => {
     expect(backends[0].disposed).toBe(true);
   });
 
-  it("a LIVE OSC 52 still unparsed when a reconnect opens is applied, not taken for replay (ADR-166)", () => {
-    // xterm parses its write queue later than the socket delivers. Model that
-    // with a queue flushed by hand: "OSC52:" chunks ask the clipboard gate,
-    // OSC 7777 chunks run the marker handler the pane registered.
+  /** A backend whose writes queue until flush() — xterm parses its write
+   *  queue later than the socket delivers. "OSC52:" chunks ask the clipboard
+   *  gate (ADR-166); "7777:" chunks run the marker handler the pane
+   *  registered. Returns the verdicts the gate gave, in parse order. */
+  function gatedBackend() {
     const queue: [string, (() => void) | undefined][] = [];
     const verdicts: boolean[] = [];
     let gate: (() => boolean) | undefined;
@@ -435,6 +436,19 @@ describe("liveTerminals keep-alive cache", () => {
         cb?.();
       }
     };
+    return { verdicts, flush };
+  }
+
+  /** Connect, replay (begin, end), parse: the pane is live afterwards. */
+  function connectLive(ws: FakeWebSocket, flush: () => void) {
+    ws.onopen?.();
+    ws.onmessage?.({ data: "7777:autonomos-replay-begin;cols=80;rows=24" });
+    ws.onmessage?.({ data: "7777:autonomos-replay-end" });
+    flush();
+  }
+
+  it("a LIVE OSC 52 still unparsed when a reconnect opens is applied, not taken for replay (ADR-166)", () => {
+    const { verdicts, flush } = gatedBackend();
     vi.useFakeTimers();
     try {
       const { container } = mount("s1");
@@ -457,6 +471,27 @@ describe("liveTerminals keep-alive cache", () => {
         verdicts,
         "a live copy queued before the reconnect was dropped as replay",
       ).toEqual([false, true]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("the END of a drag counts as the gesture: a selection held longer than the window still copies (ADR-166)", () => {
+    vi.useFakeTimers();
+    try {
+      const { verdicts, flush } = gatedBackend();
+      const { container } = mount("s1");
+      connectLive(FakeWebSocket.instances[0], flush);
+      const host = container.firstElementChild as HTMLElement;
+      host.dispatchEvent(new Event("pointerdown"));
+      vi.advanceTimersByTime(15_000); // a slow, careful selection
+      host.dispatchEvent(new Event("pointerup")); // Claude Code copies now
+      FakeWebSocket.instances[0].onmessage?.({ data: "OSC52:selection" });
+      flush();
+      expect(
+        verdicts,
+        "a copy right after a long drag was blocked: the gesture was taken from the drag's START",
+      ).toEqual([true]);
     } finally {
       vi.useRealTimers();
     }
