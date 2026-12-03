@@ -159,11 +159,13 @@ async function dropSocket(page: Page, id: string) {
   if (!ok) throw new Error(`no live terminal socket for ${id}`);
 }
 
-/** A press inside the (single visible) terminal pane: the user's gesture. */
+/** A press inside the (single visible) terminal pane: the user's gesture.
+ *  A locator click, not raw coordinates: on a cold vite dev server the pane's
+ *  styles can land after the terminal has painted the replay, so a box measured
+ *  then is stale and the press hit <html> (no gesture). Playwright's
+ *  actionability checks wait until the pane is stable AND is the hit target. */
 async function pressInPane(page: Page) {
-  const box = await page.locator(".xterm").first().boundingBox();
-  if (!box) throw new Error("terminal pane not on screen");
-  await page.mouse.click(box.x + 40, box.y + 40);
+  await page.locator(".xterm").first().click({ position: { x: 40, y: 40 } });
 }
 
 /** Self-proof for every "nothing was written" assertion: a live copy right
@@ -213,7 +215,10 @@ test("a live copy right after the user drag-selects in the pane IS applied", asy
   await bootPane(page, id);
   // Claude Code does the selection itself in no_flicker mode (mouse
   // tracking) and answers the drag with OSC 52.
-  const box = (await page.locator(".xterm").first().boundingBox())!;
+  // hover() waits for a settled layout (see pressInPane) before the drag.
+  const pane = page.locator(".xterm").first();
+  await pane.hover({ position: { x: 20, y: 20 } });
+  const box = (await pane.boundingBox())!;
   await page.mouse.move(box.x + 20, box.y + 20);
   await page.mouse.down();
   await page.mouse.move(box.x + 120, box.y + 20);
