@@ -408,7 +408,7 @@ describe("liveTerminals keep-alive cache", () => {
   function gatedBackend() {
     const queue: [string, (() => void) | undefined][] = [];
     const verdicts: boolean[] = [];
-    let gate: (() => boolean) | undefined;
+    let gate: ((text: string) => boolean) | undefined;
     let marker: ((data: string) => boolean) | undefined;
     _setBackendFactoryForTesting((_opts, _onCopy, shouldApply) => {
       const b = makeFakeBackend();
@@ -431,7 +431,8 @@ describe("liveTerminals keep-alive cache", () => {
     const flush = () => {
       while (queue.length) {
         const [data, cb] = queue.shift()!;
-        if (data.startsWith("OSC52:")) verdicts.push(gate?.() ?? true);
+        if (data.startsWith("OSC52:"))
+          verdicts.push(gate?.(data.slice(6)) ?? true);
         else if (data.startsWith("7777:")) marker?.(data.slice(5));
         cb?.();
       }
@@ -492,6 +493,35 @@ describe("liveTerminals keep-alive cache", () => {
         verdicts,
         "a copy right after a long drag was blocked: the gesture was taken from the drag's START",
       ).toEqual([true]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("a re-send of the copy this pane applied, past the gesture window, is dropped WITHOUT a 'blocked' toast (ADR-166)", () => {
+    vi.useFakeTimers();
+    try {
+      const { verdicts, flush } = gatedBackend();
+      const container = document.createElement("div");
+      document.body.appendChild(container);
+      const entry = acquireTerminal("s1");
+      if (!entry) throw new Error("acquire returned null");
+      const notices: string[] = [];
+      entry.attach(container, (n) => notices.push(n.kind));
+      const ws = FakeWebSocket.instances[0];
+      connectLive(ws, flush);
+      container.firstElementChild?.dispatchEvent(new Event("pointerup"));
+      ws.onmessage?.({ data: "OSC52:held selection" });
+      flush();
+      vi.advanceTimersByTime(30_000); // the agent keeps streaming
+      ws.onmessage?.({ data: "OSC52:held selection" }); // Claude Code re-sync
+      ws.onmessage?.({ data: "OSC52:something new" }); // a genuinely new write
+      flush();
+      expect(verdicts).toEqual([true, false, false]);
+      expect(
+        notices,
+        "the re-sync of the user's own selection showed a false 'Clipboard write blocked' toast",
+      ).toEqual(["blocked"]); // only for the NEW write
     } finally {
       vi.useRealTimers();
     }

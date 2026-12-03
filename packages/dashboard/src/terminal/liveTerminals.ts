@@ -372,6 +372,10 @@ export class LiveTerminal {
   private droppedClipboardWrites = 0;
   /** Last pointer/key press inside THIS pane (ADR-166 gesture gate). */
   private lastGestureAt = Number.NEGATIVE_INFINITY;
+  /** The last copy this pane put on the clipboard. Claude Code re-sends a
+   *  selection still held while output streams; a re-send past the gesture
+   *  window is dropped quietly, not reported as blocked. */
+  private lastAppliedCopy: string | null = null;
 
   private userScrolledUp = false;
   private programmaticScroll = false;
@@ -421,7 +425,7 @@ export class LiveTerminal {
       ({ text, ok }) =>
         this.onClipboardCopy?.({ kind: ok ? "copied" : "failed", text }),
       // Asked at PARSE time for every OSC 52 (ADR-166).
-      () => this.allowClipboardWrite(),
+      (text) => this.allowClipboardWrite(text),
     );
     this.terminal = backend.terminal;
     this.fitAddon = backend.fitAddon;
@@ -743,13 +747,16 @@ export class LiveTerminal {
   /** May an OSC 52 parsed NOW write the clipboard? (ADR-166) A live write
    *  blocked on a visible pane tells the user; replay and hidden-pane drops
    *  are silent (console.debug only). */
-  private allowClipboardWrite(): boolean {
+  private allowClipboardWrite(text: string): boolean {
     const verdict = clipboardWriteVerdict({
       replaying: this.isClipboardReplay(),
       attached: this.attachedTo !== null,
       msSinceGesture: Date.now() - this.lastGestureAt,
     });
-    if (verdict === "apply") return true;
+    if (verdict === "apply") {
+      this.lastAppliedCopy = text;
+      return true;
+    }
     if (verdict === "replay") {
       this.droppedClipboardWrites++;
       return false;
@@ -757,7 +764,13 @@ export class LiveTerminal {
     console.debug(
       `[terminal] session ${this.sessionId.slice(0, 8)}: clipboard write (OSC 52) blocked: ${verdict === "hidden" ? "pane not on screen" : "no recent click or key press in this pane"}`,
     );
-    if (verdict === "no-gesture") this.onClipboardCopy?.({ kind: "blocked" });
+    // Still dropped, never re-applied: since that copy the user may have
+    // copied something else, which a re-apply would overwrite. But it's the
+    // user's own selection, not a refused write, so no "blocked" toast.
+    const resend = text === this.lastAppliedCopy;
+    if (verdict === "no-gesture" && !resend) {
+      this.onClipboardCopy?.({ kind: "blocked" });
+    }
     return false;
   }
 

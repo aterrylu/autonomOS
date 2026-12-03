@@ -153,10 +153,11 @@ export function resetInactiveAltBuffer(terminal: Terminal): boolean {
 export function createXtermBackend(
   options: TerminalOptions,
   onClipboardCopy?: (info: { text: string; ok: boolean }) => void,
-  /** Asked at PARSE time for every OSC 52 write: false drops it unapplied.
-   *  The owner says no while the bytes being parsed are the server's
-   *  scrollback replay rather than live output (ADR-166). Absent: apply. */
-  shouldApplyClipboard?: () => boolean,
+  /** Asked at PARSE time for every decoded OSC 52 write: false drops it
+   *  unapplied (ADR-166: replay, an off-screen pane, no recent press in the
+   *  pane). Gets the text so the owner can tell a re-sync of the copy it
+   *  already applied from a new write. Absent: apply. */
+  shouldApplyClipboard?: (text: string) => boolean,
 ): TerminalBackend {
   const terminal = new Terminal({
     ...options,
@@ -206,19 +207,6 @@ export function createXtermBackend(
     if (semi === -1) return true;
     const payload = data.slice(semi + 1);
     if (payload === "?") return true;
-    // A REPLAYED copy is history, not a request: re-applying it puts an old
-    // selection back on the clipboard over whatever the user copied since
-    // (ADR-166). Consumed either way so xterm never acts on it.
-    let apply = true;
-    try {
-      apply = shouldApplyClipboard?.() ?? true;
-    } catch (err) {
-      // Fail closed: a throw escaping this parser callback would wedge
-      // xterm's write queue, and a clipboard write we can't vet is dropped.
-      console.warn("OSC 52 gate threw; clipboard write dropped:", err);
-      apply = false;
-    }
-    if (!apply) return true;
     let text: string;
     try {
       const bytes = Uint8Array.from(atob(payload), (c) => c.charCodeAt(0));
@@ -227,6 +215,19 @@ export function createXtermBackend(
       console.warn("OSC 52 decode failed:", err);
       return true;
     }
+    // A REPLAYED copy is history, not a request: re-applying it puts an old
+    // selection back on the clipboard over whatever the user copied since
+    // (ADR-166). Consumed either way so xterm never acts on it.
+    let apply = true;
+    try {
+      apply = shouldApplyClipboard?.(text) ?? true;
+    } catch (err) {
+      // Fail closed: a throw escaping this parser callback would wedge
+      // xterm's write queue, and a clipboard write we can't vet is dropped.
+      console.warn("OSC 52 gate threw; clipboard write dropped:", err);
+      apply = false;
+    }
+    if (!apply) return true;
     // Report the outcome so the UI can confirm the copy (auto-copy-on-select is
     // otherwise invisible). The write may resolve async (Clipboard API path).
     // copyTextToClipboard is designed never to reject; the .catch is a
