@@ -20,10 +20,8 @@ export const SessionPane = memo(function SessionPane({
   visible,
 }: SessionPaneProps) {
   const containerRef = useRef<HTMLDivElement>(null);
-  const { copyToast, followOff, jumpToLatest, connection } = useTerminal(
-    containerRef,
-    sessionId,
-  );
+  const { copyToast, retryCopy, followOff, jumpToLatest, connection } =
+    useTerminal(containerRef, sessionId);
   // This pane's agent runtime — gates the usage-queue button to THIS provider's
   // cap (ADR-068). "" when not found → the button stays hidden.
   const provider = useStore(
@@ -40,7 +38,7 @@ export const SessionPane = memo(function SessionPane({
         className="flex-1 p-1 min-w-0 min-h-0"
         style={{ touchAction: "none" }}
       />
-      <CopyToast toast={copyToast} />
+      <CopyToast toast={copyToast} onRetry={retryCopy} />
       <PaneConnectionChip connection={connection} />
       {followOff && (
         // Viewport is parked in the scrollback (accidental trackpad flick /

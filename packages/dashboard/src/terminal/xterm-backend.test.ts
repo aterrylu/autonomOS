@@ -1,5 +1,5 @@
 import type { Terminal } from "@xterm/xterm";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createXtermBackend, resetInactiveAltBuffer } from "./xterm-backend";
 
 /**
@@ -132,5 +132,80 @@ describe("createXtermBackend — DECRQM shadow handlers", () => {
 
     expect(afterDecrqm).toBe("hello");
     terminal.dispose();
+  });
+});
+
+/**
+ * ADR-166: an OSC 52 the owner says is NOT live (the server's scrollback
+ * replay) is consumed without touching the clipboard. The e2e spec
+ * terminal-clipboard.spec.ts proves the whole path in a real browser; this
+ * pins the backend's half of the contract.
+ */
+describe("createXtermBackend — OSC 52 gate (ADR-166)", () => {
+  const options = {
+    cursorBlink: false,
+    fontSize: 14,
+    fontFamily: "monospace",
+    scrollback: 1000,
+  };
+  const osc52 = (text: string) => `\x1b]52;c;${btoa(text)}\x07`;
+  const write = (t: Terminal, d: string) =>
+    new Promise<void>((r) => t.write(d, r));
+
+  it("drops the write while the gate says no, applies it once the gate says yes", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal("navigator", { clipboard: { writeText } });
+    let live = false;
+    const copies: string[] = [];
+    const { terminal } = createXtermBackend(
+      options,
+      ({ text }) => copies.push(text),
+      () => live,
+    );
+    try {
+      await write(terminal as unknown as Terminal, osc52("OLD-REPLAYED"));
+      expect(writeText).not.toHaveBeenCalled();
+      live = true;
+      await write(terminal as unknown as Terminal, osc52("NEW-LIVE"));
+      await vi.waitFor(() => expect(copies).toEqual(["NEW-LIVE"]));
+      expect(writeText).toHaveBeenCalledTimes(1);
+      expect(writeText).toHaveBeenCalledWith("NEW-LIVE");
+    } finally {
+      terminal.dispose();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("without a gate (any other caller) a write is applied", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal("navigator", { clipboard: { writeText } });
+    const { terminal } = createXtermBackend(options);
+    try {
+      await write(terminal as unknown as Terminal, osc52("UNGATED"));
+      expect(writeText).toHaveBeenCalledWith("UNGATED");
+    } finally {
+      terminal.dispose();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("a gate that throws fails CLOSED and the parser keeps going", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal("navigator", { clipboard: { writeText } });
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { terminal } = createXtermBackend(options, undefined, () => {
+      throw new Error("boom");
+    });
+    try {
+      await write(terminal as unknown as Terminal, `${osc52("X")}after`);
+      expect(writeText).not.toHaveBeenCalled();
+      expect(warn).toHaveBeenCalled();
+      const line = terminal.buffer.active.getLine(0)?.translateToString(true);
+      expect(line).toBe("after");
+    } finally {
+      terminal.dispose();
+      warn.mockRestore();
+      vi.unstubAllGlobals();
+    }
   });
 });

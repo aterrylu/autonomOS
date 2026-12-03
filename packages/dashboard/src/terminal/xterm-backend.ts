@@ -19,14 +19,12 @@ import type { TerminalBackend, TerminalOptions } from "./types";
  * threw before anything reached the clipboard.
  *
  * We therefore probe for the API and fall back to the legacy
- * `document.execCommand("copy")` path, which is NOT secure-context-gated. That
- * fallback relies on transient user activation, but OSC 52 copies are emitted
- * by Claude Code only milliseconds after the user's mouse selection, so the
- * activation window (~5s) is typically still open and the copy succeeds without
- * an explicit click. If BOTH mechanisms fail (e.g. activation has expired) the
- * copy no-ops and logs a single `console.warn` breadcrumb — a future one-click
- * Copy affordance can cover that tail with real UX. We deliberately do not
- * surface the per-copy failure to the user here.
+ * `document.execCommand("copy")` path, which is NOT secure-context-gated.
+ * Both paths need a recent user gesture. An OSC 52 arrives a network round
+ * trip after the drag that caused it, and the browsers' windows differ a lot
+ * (measured, ADR-166: WebKit accepted 300ms after a click and refused at 1s;
+ * Chromium accepted up to ~5s). If BOTH paths fail, the caller shows a
+ * "Copy failed · click to copy" toast whose click is the missing gesture.
  *
  * Returns a promise resolving to whether the copy ultimately succeeded, so
  * callers can surface UI feedback (e.g. a "Copied" toast / "Copy failed").
@@ -155,6 +153,11 @@ export function resetInactiveAltBuffer(terminal: Terminal): boolean {
 export function createXtermBackend(
   options: TerminalOptions,
   onClipboardCopy?: (info: { text: string; ok: boolean }) => void,
+  /** Asked at PARSE time for every decoded OSC 52 write: false drops it
+   *  unapplied (ADR-166: replay, an off-screen pane, no recent press in the
+   *  pane). Gets the text so the owner can tell a re-sync of the copy it
+   *  already applied from a new write. Absent: apply. */
+  shouldApplyClipboard?: (text: string) => boolean,
 ): TerminalBackend {
   const terminal = new Terminal({
     ...options,
@@ -212,6 +215,19 @@ export function createXtermBackend(
       console.warn("OSC 52 decode failed:", err);
       return true;
     }
+    // A REPLAYED copy is history, not a request: re-applying it puts an old
+    // selection back on the clipboard over whatever the user copied since
+    // (ADR-166). Consumed either way so xterm never acts on it.
+    let apply = true;
+    try {
+      apply = shouldApplyClipboard?.(text) ?? true;
+    } catch (err) {
+      // Fail closed: a throw escaping this parser callback would wedge
+      // xterm's write queue, and a clipboard write we can't vet is dropped.
+      console.warn("OSC 52 gate threw; clipboard write dropped:", err);
+      apply = false;
+    }
+    if (!apply) return true;
     // Report the outcome so the UI can confirm the copy (auto-copy-on-select is
     // otherwise invisible). The write may resolve async (Clipboard API path).
     // copyTextToClipboard is designed never to reject; the .catch is a

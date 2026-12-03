@@ -4,13 +4,16 @@ import { THEMES, useStore } from "../store";
 import { PANE_OK, type PaneConnection } from "../terminal/connectionWatch";
 import {
   acquireTerminal,
+  type ClipboardNotice,
   disposeTerminal,
   focusTerminal,
   getLiveTerminal,
   type LiveTerminal,
 } from "../terminal/liveTerminals";
+import { copyTextToClipboard } from "../terminal/xterm-backend";
 import {
   COPY_TOAST_DISPLAY_MS,
+  COPY_TOAST_FAILED_DISPLAY_MS,
   shouldSuppressCopyToast,
 } from "../utils/copyToast";
 
@@ -55,8 +58,27 @@ export function useTerminal(
   const lastCopyTextRef = useRef<string | null>(null);
   const lastCopyAtRef = useRef(0);
 
+  const showCopyToast = useCallback((toast: CopyToastState) => {
+    setCopyToast(toast);
+    if (copyToastTimerRef.current) clearTimeout(copyToastTimerRef.current);
+    copyToastTimerRef.current = setTimeout(
+      () => setCopyToast(null),
+      // A failed copy offers a click-to-copy retry: leave time to click it.
+      toast.kind === "failed"
+        ? COPY_TOAST_FAILED_DISPLAY_MS
+        : COPY_TOAST_DISPLAY_MS,
+    );
+  }, []);
+
   const handleClipboardCopy = useCallback(
-    ({ text, ok }: { text: string; ok: boolean }) => {
+    (notice: ClipboardNotice) => {
+      if (notice.kind === "blocked") {
+        copyToastIdRef.current += 1;
+        showCopyToast({ id: copyToastIdRef.current, kind: "blocked" });
+        return;
+      }
+      const { text } = notice;
+      const ok = notice.kind === "copied";
       const now = Date.now();
       // Coalesce streaming re-syncs of an unchanged selection into one toast.
       if (
@@ -71,14 +93,39 @@ export function useTerminal(
       lastCopyTextRef.current = text;
       lastCopyAtRef.current = now;
       copyToastIdRef.current += 1;
-      setCopyToast({ id: copyToastIdRef.current, chars: [...text].length, ok });
-      if (copyToastTimerRef.current) clearTimeout(copyToastTimerRef.current);
-      copyToastTimerRef.current = setTimeout(
-        () => setCopyToast(null),
-        COPY_TOAST_DISPLAY_MS,
+      showCopyToast(
+        ok
+          ? {
+              id: copyToastIdRef.current,
+              kind: "copied",
+              chars: [...text].length,
+            }
+          : { id: copyToastIdRef.current, kind: "failed", text },
       );
     },
-    [],
+    [showCopyToast],
+  );
+
+  /** The failed toast's click: a FRESH user gesture, which the OSC 52 write
+   *  arriving over the network didn't have (Safari demands one; Chrome on a
+   *  plain-HTTP origin needs one for execCommand). Must start the write
+   *  synchronously, inside the click's own call stack. */
+  const retryCopy = useCallback(
+    (text: string) => {
+      void copyTextToClipboard(text).then((ok) => {
+        copyToastIdRef.current += 1;
+        showCopyToast(
+          ok
+            ? {
+                id: copyToastIdRef.current,
+                kind: "copied",
+                chars: [...text].length,
+              }
+            : { id: copyToastIdRef.current, kind: "failed", text },
+        );
+      });
+    },
+    [showCopyToast],
   );
 
   // Clear the pending dismiss timer on unmount.
@@ -191,5 +238,5 @@ export function useTerminal(
 
   const jumpToLatest = useCallback(() => entryRef.current?.jumpToLatest(), []);
 
-  return { copyToast, followOff, jumpToLatest, connection };
+  return { copyToast, retryCopy, followOff, jumpToLatest, connection };
 }

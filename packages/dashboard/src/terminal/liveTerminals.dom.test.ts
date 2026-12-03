@@ -401,6 +401,132 @@ describe("liveTerminals keep-alive cache", () => {
     expect(backends[0].disposed).toBe(true);
   });
 
+  /** A backend whose writes queue until flush() — xterm parses its write
+   *  queue later than the socket delivers. "OSC52:" chunks ask the clipboard
+   *  gate (ADR-166); "7777:" chunks run the marker handler the pane
+   *  registered. Returns the verdicts the gate gave, in parse order. */
+  function gatedBackend() {
+    const queue: [string, (() => void) | undefined][] = [];
+    const verdicts: boolean[] = [];
+    let gate: ((text: string) => boolean) | undefined;
+    let marker: ((data: string) => boolean) | undefined;
+    _setBackendFactoryForTesting((_opts, _onCopy, shouldApply) => {
+      const b = makeFakeBackend();
+      backends.push(b);
+      gate = shouldApply;
+      const parser = b.terminal.parser as unknown as {
+        registerOscHandler: (id: number, cb: (d: string) => boolean) => unknown;
+      };
+      const register = parser.registerOscHandler;
+      parser.registerOscHandler = (id, cb) => {
+        if (id === 7777) marker = cb;
+        return register(id, cb);
+      };
+      (b.terminal as unknown as { write: unknown }).write = (
+        data: string,
+        cb?: () => void,
+      ) => queue.push([data, cb]);
+      return b;
+    });
+    const flush = () => {
+      while (queue.length) {
+        const [data, cb] = queue.shift()!;
+        if (data.startsWith("OSC52:"))
+          verdicts.push(gate?.(data.slice(6)) ?? true);
+        else if (data.startsWith("7777:")) marker?.(data.slice(5));
+        cb?.();
+      }
+    };
+    return { verdicts, flush };
+  }
+
+  /** Connect, replay (begin, end), parse: the pane is live afterwards. */
+  function connectLive(ws: FakeWebSocket, flush: () => void) {
+    ws.onopen?.();
+    ws.onmessage?.({ data: "7777:autonomos-replay-begin;cols=80;rows=24" });
+    ws.onmessage?.({ data: "7777:autonomos-replay-end" });
+    flush();
+  }
+
+  it("a LIVE OSC 52 still unparsed when a reconnect opens is applied, not taken for replay (ADR-166)", () => {
+    const { verdicts, flush } = gatedBackend();
+    vi.useFakeTimers();
+    try {
+      const { container } = mount("s1");
+      const ws1 = FakeWebSocket.instances[0];
+      ws1.onopen?.();
+      ws1.onmessage?.({ data: "7777:autonomos-replay-begin;cols=80;rows=24" });
+      ws1.onmessage?.({ data: "OSC52:replayed" });
+      ws1.onmessage?.({ data: "7777:autonomos-replay-end" });
+      flush();
+      expect(verdicts).toEqual([false]); // the replayed copy is dropped
+      // The user presses in the pane; the agent answers with a LIVE copy
+      // that is delivered but not yet parsed when the link blips.
+      container.firstElementChild?.dispatchEvent(new Event("pointerdown"));
+      ws1.onmessage?.({ data: "OSC52:live" });
+      ws1.onclose?.({ code: 1006 });
+      vi.advanceTimersByTime(1100);
+      FakeWebSocket.instances[1].onopen?.();
+      flush();
+      expect(
+        verdicts,
+        "a live copy queued before the reconnect was dropped as replay",
+      ).toEqual([false, true]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("the END of a drag counts as the gesture: a selection held longer than the window still copies (ADR-166)", () => {
+    vi.useFakeTimers();
+    try {
+      const { verdicts, flush } = gatedBackend();
+      const { container } = mount("s1");
+      connectLive(FakeWebSocket.instances[0], flush);
+      const host = container.firstElementChild as HTMLElement;
+      host.dispatchEvent(new Event("pointerdown"));
+      vi.advanceTimersByTime(15_000); // a slow, careful selection
+      host.dispatchEvent(new Event("pointerup")); // Claude Code copies now
+      FakeWebSocket.instances[0].onmessage?.({ data: "OSC52:selection" });
+      flush();
+      expect(
+        verdicts,
+        "a copy right after a long drag was blocked: the gesture was taken from the drag's START",
+      ).toEqual([true]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("a re-send of the copy this pane applied, past the gesture window, is dropped WITHOUT a 'blocked' toast (ADR-166)", () => {
+    vi.useFakeTimers();
+    try {
+      const { verdicts, flush } = gatedBackend();
+      const container = document.createElement("div");
+      document.body.appendChild(container);
+      const entry = acquireTerminal("s1");
+      if (!entry) throw new Error("acquire returned null");
+      const notices: string[] = [];
+      entry.attach(container, (n) => notices.push(n.kind));
+      const ws = FakeWebSocket.instances[0];
+      connectLive(ws, flush);
+      container.firstElementChild?.dispatchEvent(new Event("pointerup"));
+      ws.onmessage?.({ data: "OSC52:held selection" });
+      flush();
+      vi.advanceTimersByTime(30_000); // the agent keeps streaming
+      ws.onmessage?.({ data: "OSC52:held selection" }); // Claude Code re-sync
+      ws.onmessage?.({ data: "OSC52:something new" }); // a genuinely new write
+      flush();
+      expect(verdicts).toEqual([true, false, false]);
+      expect(
+        notices,
+        "the re-sync of the user's own selection showed a false 'Clipboard write blocked' toast",
+      ).toEqual(["blocked"]); // only for the NEW write
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("reconnect resets the terminal before the server's full replay (no duplicate history)", () => {
     vi.useFakeTimers();
     try {
