@@ -169,7 +169,13 @@ function loadFromDisk(): Map<UUID, Agent> {
       // provider mappers. Scrub the old boolean; the cleaned record is written
       // back on the next saveAgent. See ADR-045 + the permission-mode refactor.
       const legacy = data as Agent & { autonomousMode?: boolean };
-      if (!isPermissionMode(data.permissionMode)) {
+      const provider = data.provider as Provider;
+      const stored = normalizeStoredPermission(provider, data.permission);
+      // A record with a canonical permission needs no legacy value: the
+      // projection is re-derived from it below, and is legitimately ABSENT
+      // when inexact (Claude Code `auto`). Coercing it here would count every
+      // such record as a migration on every load.
+      if (!stored && !isPermissionMode(data.permissionMode)) {
         data.permissionMode =
           permissionModeFromStored(data.permissionMode) ??
           permissionModeFromLegacy(legacy.autonomousMode) ??
@@ -181,8 +187,6 @@ function loadFromDisk(): Map<UUID, Agent> {
       // carries a malformed one) gets the native setting its legacy mode
       // ACTUALLY ran — never wider, never narrower. Codex auto/plan always ran
       // as on-request, so they're marked for a one-time notice at next spawn.
-      const provider = data.provider as Provider;
-      const stored = normalizeStoredPermission(provider, data.permission);
       if (!PERMISSION_RUNTIMES.includes(provider)) {
         // No permission table for this runtime (e.g. a removed provider): keep
         // the record exactly as stored — never rewrite what it says (the
@@ -190,11 +194,9 @@ function loadFromDisk(): Map<UUID, Agent> {
       } else if (stored) {
         data.permission = stored;
       } else {
-        data.permission = permissionFromLegacyMode(
-          provider,
-          data.permissionMode,
-        );
-        if (legacyModeWasClamped(provider, data.permissionMode)) {
+        const mode = data.permissionMode ?? DEFAULT_PERMISSION_MODE;
+        data.permission = permissionFromLegacyMode(provider, mode);
+        if (legacyModeWasClamped(provider, mode)) {
           data.permissionMigratedFrom = data.permissionMode;
         }
         migratedPermission++;
@@ -673,7 +675,9 @@ export function buildAgent(params: {
   workingDirectory: string;
   provider: Provider;
   providerSessionId: string;
-  permissionMode: PermissionMode;
+  /** Legacy input, for callers that still speak it. Ignored when
+   *  \`permission\` is given; neither → the fail-closed default. */
+  permissionMode?: PermissionMode;
   /** The runtime-native setting (ADR-115). Given → the legacy projection is
    *  derived from it; omitted → derived from \`permissionMode\`. */
   permission?: RuntimePermission;
@@ -697,10 +701,13 @@ export function buildAgent(params: {
     workingDirectory: params.workingDirectory,
     permission:
       params.permission ??
-      permissionFromLegacyMode(params.provider, params.permissionMode),
+      permissionFromLegacyMode(
+        params.provider,
+        params.permissionMode ?? DEFAULT_PERMISSION_MODE,
+      ),
     permissionMode: params.permission
       ? legacyModeFor(params.permission)
-      : params.permissionMode,
+      : (params.permissionMode ?? DEFAULT_PERMISSION_MODE),
     status: params.status ?? "running",
     provider: params.provider,
     providerSessionId: params.providerSessionId,

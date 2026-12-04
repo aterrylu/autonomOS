@@ -14,6 +14,7 @@ import { basename } from "node:path";
 import {
   type Agent,
   type AgentProvider,
+  DEFAULT_PERMISSION_MODE,
   type ExitReason,
   formatPermission,
   legacyModeFor,
@@ -1190,7 +1191,6 @@ export async function spawnAgent(params: SpawnParams): Promise<SpawnResult> {
       provider: providerName,
       providerSessionId: id,
       permission: newRecordPermission,
-      permissionMode: legacyModeFor(newRecordPermission),
       template: params.template,
       managerId: params.managerId ?? null,
       project: params.project,
@@ -1369,7 +1369,10 @@ export async function spawnAgent(params: SpawnParams): Promise<SpawnResult> {
   const recordPermission =
     agent.permission?.runtime === providerName
       ? agent.permission
-      : permissionFromLegacyMode(providerName, agent.permissionMode);
+      : permissionFromLegacyMode(
+          providerName,
+          agent.permissionMode ?? DEFAULT_PERMISSION_MODE,
+        );
   let permission = explicitPermission ?? recordPermission;
 
   // A resume that CHANGES autonomy is worth a line in the log either way. The
@@ -2487,8 +2490,9 @@ async function respawnAgent(
     workingDirectory: a.workingDirectory,
     resumeAgentId: a.id,
     name: a.name,
+    // The record's canonical value only — never its legacy projection, which
+    // spawnAgent would read as a caller's explicit choice.
     permission: a.permission,
-    permissionMode: a.permissionMode,
     appendSystemPrompt: tmpl?.systemPrompt,
     template: a.template,
     managerId: a.managerId,

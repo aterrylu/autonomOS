@@ -97,7 +97,8 @@ export interface AgentTreeNode {
   project?: string;
   status: AgentStatus;
   provider: Provider;
-  permissionMode: PermissionMode;
+  /** Legacy projection; absent when inexact (see Agent.permissionMode). */
+  permissionMode?: PermissionMode;
   /** The agent's permission in its runtime's own values (ADR-115) — what the
    *  Org Chart inspector shows. Absent from an older server. */
   permission?: RuntimePermission;
