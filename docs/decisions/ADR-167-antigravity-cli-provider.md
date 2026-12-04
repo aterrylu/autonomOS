@@ -1,0 +1,71 @@
+## ADR-167: Antigravity CLI provider
+
+- **Date:** 2026-12-04
+- **Decided by:** Terry, through TeamLead@autonomOS (D1–D7 below; the inbound path was GO'd by Terry after the D4 matrix). Antigravity@autonomOS measured agy 1.5.23 and built it.
+- **Context:** Google moved individual accounts from Gemini CLI to Antigravity CLI (`agy`). Gemini CLI on a personal Google login now stops with "This client is no longer supported for Gemini Code Assist for individuals". Terry wants Gemini models through agy, as a fourth runtime next to Claude Code, Codex and Gemini CLI. agy is a different CLI, not a Gemini CLI version:
+  - **Global hooks and MCP servers.** agy refuses `hooks` and `mcpServers` in `--settings`. They load from plugins in `~/.gemini/config/plugins/`, or from the user's settings file.
+  - **Per-process settings.** Every other setting can be passed per process as `--settings '<json>'`: trust, permissions, rendering. It is never saved.
+  - **The conversation id is learned late.** It can't be chosen at spawn. It arrives in every hook payload as `conversationId`.
+  - **Unset `agentMode` now means auto.** Since agy 1.5.7, a session with no `agentMode` starts in `auto` where auto is available.
+  - **No hook fires during an approval dialog.** With `notifications: true`, agy writes an OSC 9 notification instead.
+- **Decision:** a new provider, `antigravity`, labelled "Antigravity CLI".
+  - **Gemini CLI stays.** It gains no new behavior; Antigravity is the path for personal accounts.
+  - **Hooks and MCP come from ONE env-gated global plugin (D2).**
+    - **Location and lifecycle.** The plugin lives at `~/.gemini/config/plugins/autonomos`, in the spawn's HOME. It is installed or repaired on every agy spawn (`prepareIntegration`), and the operator gets a notice whenever that changes something.
+    - **Versioned and safe to repair.** A manifest records the plugin version. Files are written atomically and compared before writing, so a re-run is a no-op.
+    - **Never clobbers.** A folder without our manifest is left alone and reported, not overwritten. A user's `agy plugin disable autonomos` is respected, and other keys in `config.json` are kept.
+    - **Removal.** `removeAntigravityPlugin` deletes only our folder and our `config.json` entry.
+  - **The gate is env that only our spawn sets.**
+    - `relay.sh` relays only when `AUTONOMOS_AGY_SESSION` equals `AUTONOMOS_SESSION_ID`. Otherwise it drains stdin and exits 0.
+    - It prints NOTHING in either case: agy treats a PreToolUse hook that prints `{}` as a deny.
+    - The MCP launcher starts the channel server only under the same gate. Anywhere else it answers as an empty MCP server, so an agy session Terry starts himself shows nothing broken.
+    - Both gate env names, and the channel-server script path, are reserved: no env preset may set them.
+  - **Conversation binding.**
+    - The hook route keeps only events of the conversation the agent is bound to (`agents/conversationBinding.ts`).
+    - Binding happens at a SessionStart whose workspace is the agent's working directory, compared by realpath. A `/clear` rebinds the same way. Subagents and strangers are dropped.
+    - The bound id is stored as `providerThreadId`. A respawn passes `--conversation <id>`, but only after a pre-flight finds `<HOME>/.gemini/antigravity-cli/conversations/<id>.db`. Without that check, an unknown id silently opens a blank session.
+  - **Permissions (ADR-115 table).** Two axes in agy's own words:
+    - `agentMode`: `default`, `accept-edits`, `auto` or `plan`.
+    - `toolPermission`: `request-review`, `proceed-in-sandbox`, `strict` or `always-proceed`.
+    - `default` is written as `agentMode: ""` (D3): a literal `"default"` is refused, and an unset key means auto. Measured on Terry's real sign-in, `""` runs default and unset runs auto.
+    - Legacy `bypass` maps to `toolPermission: always-proceed`.
+  - **needs_input.**
+    - `notifications: true` makes agy write `OSC 9;Antigravity CLI needs tool confirmation`.
+    - The runtime scans the PTY for it (`agents/oscNotifications.ts`, chunk-boundary safe) and feeds a synthetic `Notification{permission_prompt}` through the shared `ingestHookEvent`, which was extracted from the hook route for this.
+  - **Rendering.**
+    - `altScreenMode: "default"` keeps the TUI inline, so xterm keeps scrollback (ADR-135).
+    - `clearScrollbackOnResize: false`, because agy otherwise wipes scrollback on every resize (the ADR-087 class).
+    - agy's statusline payload is Claude-Code-shaped, so the shared statusline script is reused.
+  - **Prompt and system prompt.** The system prompt is prepended to the starting prompt (`-i`). `--agent` would REPLACE agy's own system prompt and drop its tools.
+  - **Env presets.** The allowlist adds `AGY_ADC_AUTH` and `GOOGLE_CLOUD_QUOTA_PROJECT`, from agy's install docs and pinned as fixtures. If a preset sets `GEMINI_API_KEY`, that agent gets `modelProvider: "gemini"`, which is how agy selects key mode. A key inherited from the operator's shell does not count, so nobody is moved off their Google login by accident.
+  - **Drift probe (D6).** Self-update stays on. `runtimeProbe` tries each table value with `agy --settings '{k:v}' help`, which validates and exits without a session or sign-in. It runs in a throwaway HOME with file token storage, and a sentinel value must be REFUSED, or the result is "can't tell".
+  - **Icon (D7).** Our own neutral glyph (an arch with a dot above) in the theme's text color. Not Google's mark, and no brand color.
+  - **Inbound messages (D4), through agy's own language server** (`gateway/agyControl.ts`, `providers/agyInbound.ts`).
+    - **The call.** Each spawn gets a random token in the hidden flag `--csrf_token=<token>` and its own `--log-file`. agy logs the random port of its local Connect API to that file ("Language server listening on random port at N for HTTP"); there is no flag to pin it. A message is `POST /exa.language_server_pb.LanguageServerService/SendUserCascadeMessage` with `{cascadeId: <bound conversation>, items: [{text}]}`.
+    - **Measured behavior (agy 1.5.23).** It arrives as a normal user turn, whether the agent is idle or busy. It never answers an open approval dialog; it ran after the human approved. agy answers `200` to accept, `404` for an unknown conversation and `401` for a wrong token.
+    - **The accept is truthful (ADR-064).** Only `200` counts. A missing port, an unbound conversation, `404`, `401`, any other status, or a timeout means not delivered: the message stays buffered and is retried, and the sender is told not to re-send. Like Codex, the sender's promise settles only on a terminal outcome. A long streak of failures tells the operator. A killed agent drops its queue with a notice; a restart keeps it.
+    - **Fallback: typed into the terminal.** It is used only when this agy doesn't accept the flag (checked once per binary version, before the flag ever reaches argv, since agy refuses unknown flags), or when agy never logs its port. The message is pasted with bracketed paste, then Enter. Both the paste and the Enter are HELD while the agent is at needs_input (the OSC 9 signal above), because an Enter would answer the dialog. The operator is told on that agent, the sender's note says it was typed, and there is no read receipt.
+    - **Drift and secrecy.** `runtimeProbe` also checks the flag and reports it in its drift lines. The token is never logged (`redactArgForLog`). It is visible in argv to the same OS user, the boundary every agent already shares (ADR-055).
+    - **Capability.** `inboundMethod: "local-api"`, a new value.
+- **Rationale:**
+  - **Why a global plugin.** It is the only way agy loads hooks and MCP servers, and the env gate makes it inert outside our spawns. A per-agent HOME was the other way to scope it, but it would split Terry's sign-in and conversations away from his own agy.
+  - **Why the agent's env carries the channel-server details.** Putting them in the agent's env rather than the plugin files keeps the files identical across autonomOS servers, so two servers never fight over them.
+  - **Why binding by conversation.** Every agy process on the box fires the same global hooks, so routing by conversation is what keeps one agent's status from showing another's.
+  - **Why the `""` pin.** It is what agy's docs define as default. The measurement showed an unset key would make every "ask" agent run auto, which is ADR-152's bug class.
+- **Alternatives considered:**
+  - **Upgrade gemini-cli in place** (D1). Rejected: agy's CLI surface (settings, hooks, conversation ids, permissions) is different. One provider would branch everywhere, and existing Gemini CLI agents would change under their users.
+  - **Hooks via `--settings`.** agy refuses the `hooks` and `mcpServers` keys there (measured).
+  - **Writing hooks into the user's `~/.gemini` settings file.** It would edit the user's own config on every spawn, and it can't be gated or removed as one unit.
+  - **A per-agent HOME** (isolating the plugin per agent). It would need its own sign-in per agent, and hide conversations from Terry's own agy.
+  - **The official Antigravity mark as the icon** (D7 option B). It needs an asset and a brand-use check. The neutral glyph can be swapped later if Terry prefers.
+  - **Polling the statusline for needs_input.** The statusline keeps reporting `tool_use` while a dialog is open, and only OSC 9 distinguishes it.
+  - **Other inbound paths** (D4 matrix, measured):
+    - **`agy acp`:** loading the TUI's conversation runs a separate copy the TUI never shows.
+    - **Print mode with `--conversation`:** the same split as ACP.
+    - **A restart with `-i`:** kills the running turn and any open dialog.
+    - **Hooks:** can't wake an idle agent, and arrive only as a hidden system note.
+    - **MCP:** agy has no sampling; unsolicited elicitation is cancelled; resources, prompts and notifications are ignored.
+    - **A watched inbox:** none exists.
+    - **`remote-control`:** needs a sign-in.
+    - **Paste as the primary path:** no receipt, and it can collide with the operator's typing, so it is only the fallback.
+- **Source:** TeamLead@autonomOS relaying Terry's D1–D7 in the agent channel, 2026-12-03/04. Claude Code session (Antigravity@autonomOS) with measurements on agy 1.5.23: an API-key fake HOME against a mock backend, and an isolated sign-in under `~/agy-qa` that Terry performed himself.

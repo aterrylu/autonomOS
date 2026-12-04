@@ -17,7 +17,7 @@ import type { RuntimePermission } from "./runtimePermissions";
 
 export type UUID = string;
 
-export type Provider = "claude-code" | "codex" | "gemini-cli";
+export type Provider = "claude-code" | "codex" | "gemini-cli" | "antigravity";
 
 /** Lifecycle status. Two values today; future states (archived, detached) are
  *  strictly additive — clients should treat unknown values as "exited". */
@@ -140,11 +140,12 @@ export interface Agent {
    *  on a body-less resume" rule as `permissionMode`. See ADR-067. */
   envPreset?: string;
 
-  /** Codex only: the app-server thread id (== Codex session id) of this agent's
-   *  conversation, captured once the daemon-backed TUI creates its thread. Used
-   *  to resume the conversation across a server/daemon restart via
-   *  `codex resume <threadId> --remote`. Undefined until captured, or for
-   *  providers that don't use the daemon model. */
+  /** The CLI's own conversation id, for runtimes that learn it after spawn.
+   *  Codex: the app-server thread id (== Codex session id), captured once the
+   *  daemon-backed TUI creates its thread; resumed via
+   *  `codex resume <threadId> --remote`. Antigravity CLI: the conversationId
+   *  bound at the first SessionStart (ADR-167); resumed via
+   *  `agy --conversation <id>`. Undefined until captured. */
   providerThreadId?: string;
 
   /** Most recent PTY-spawn timestamp (initial create or resume). */

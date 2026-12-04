@@ -18,6 +18,11 @@
  *   for real (exit 0 = accepted). Runs with a throwaway CODEX_HOME.
  * - schema (Codex collaboration mode): `codex app-server
  *   generate-json-schema` is offline and lists the enum.
+ * - Antigravity CLI (parse-time, ADR-167): `agy --settings '{"k":"v"}' help`
+ *   validates the setting and exits (status 1 on an unrecognized value)
+ *   without starting a session or a sign-in. Its error doesn't list the
+ *   valid values, so each table value is tried, plus a sentinel that must
+ *   FAIL (else the probe proves nothing). Runs with a throwaway HOME.
  *
  * Runs off the spawn path (at startup, and when a CLI's binary changes);
  * results are cached per binary + mtime and served by GET /api/providers.
@@ -34,6 +39,12 @@ import {
   type RuntimePermissionAxis,
   type RuntimePermissionCheck,
 } from "@autonomos/core";
+
+import {
+  AGY_CSRF_CHECK_ARGS,
+  AGY_CSRF_FLAG,
+  csrfFlagVerdict,
+} from "./providers/agyFlags.js";
 
 const PROBE_TIMEOUT_MS = 15_000;
 const INVALID = "__probe__";
@@ -147,6 +158,35 @@ async function codexAccepts(
   );
 }
 
+/** agy writes our `default` agentMode as "" (a literal "default" is refused). */
+export function agySettingValue(key: string, value: string): string {
+  return key === "agentMode" && value === "default" ? "" : value;
+}
+
+/** Table values agy accepts for one setting; null if the probe can't tell. */
+async function agyAccepted(
+  binary: string,
+  axis: RuntimePermissionAxis,
+  env: NodeJS.ProcessEnv,
+): Promise<string[] | null> {
+  const accepts = async (value: string) =>
+    (
+      await run(
+        binary,
+        ["--settings", JSON.stringify({ [axis.key]: value }), "help"],
+        env,
+      )
+    ).code === 0;
+  if (await accepts(INVALID)) return null; // validation not happening
+  const table = axis.values.map((v) => v.value);
+  const ok = await Promise.all(
+    table.map(async (v) =>
+      (await accepts(agySettingValue(axis.key, v))) ? v : null,
+    ),
+  );
+  return ok.filter((v): v is string => v !== null);
+}
+
 async function probeAxis(
   runtime: Provider,
   binary: string,
@@ -154,6 +194,7 @@ async function probeAxis(
   codexEnv: NodeJS.ProcessEnv,
   codexSchema: () => Promise<{ definitions?: Record<string, unknown> } | null>,
 ): Promise<string[] | null> {
+  if (runtime === "antigravity") return agyAccepted(binary, axis, codexEnv);
   if (runtime === "claude-code") {
     const r = await run(binary, [`--${axis.key}`, INVALID, "--version"]);
     return parseClaudeChoices(r.output);
@@ -193,16 +234,33 @@ export async function probeRuntime(
   const checkedAt = new Date().toISOString();
   let codexHome: string | undefined;
   try {
-    const versionRun = await run(binary, ["--version"]);
-    const version = parseVersion(versionRun.output);
     codexHome =
       runtime === "codex"
         ? await mkdtemp(join(tmpdir(), "aos-codex-probe-"))
-        : undefined;
-    const codexEnv = {
-      ...process.env,
-      ...(codexHome ? { CODEX_HOME: codexHome } : {}),
-    };
+        : runtime === "antigravity"
+          ? await mkdtemp(join(tmpdir(), "aos-agy-probe-"))
+          : undefined;
+    const codexEnv: NodeJS.ProcessEnv =
+      runtime === "antigravity" && codexHome
+        ? {
+            // A throwaway HOME: agy creates ~/.gemini on any run, and must
+            // never see (or refresh) the user's sign-in from a probe.
+            ...process.env,
+            HOME: codexHome,
+            BROWSER: "false",
+            AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "1",
+            AGY_CLI_DISABLE_AUTO_UPDATE: "1",
+          }
+        : {
+            ...process.env,
+            ...(codexHome ? { CODEX_HOME: codexHome } : {}),
+          };
+    const versionRun = await run(
+      binary,
+      ["--version"],
+      runtime === "antigravity" ? codexEnv : process.env,
+    );
+    const version = parseVersion(versionRun.output);
     let schemaCache:
       | Promise<{ definitions?: Record<string, unknown> } | null>
       | undefined;
@@ -239,11 +297,21 @@ export async function probeRuntime(
         ),
       );
     }
+    const flags: RuntimePermissionCheck["flags"] = [];
+    if (runtime === "antigravity") {
+      const r = await run(binary, AGY_CSRF_CHECK_ARGS, codexEnv);
+      flags.push({
+        flag: AGY_CSRF_FLAG,
+        accepted: csrfFlagVerdict(r.code, r.output),
+        dependsOnIt: "delivering messages through agy's local API",
+      });
+    }
     return {
       version,
       checkedAt,
       versionChanged: version !== null && version !== table.verifiedOn,
       axes,
+      ...(flags.length ? { flags } : {}),
     };
   } catch (err) {
     return {
@@ -284,6 +352,14 @@ export function describeDrift(
       lines.push(
         `${runtime} ${a.key}: now also accepts ${a.unlisted.join(", ")} (not offered yet)`,
       );
+  }
+  for (const f of check.flags ?? []) {
+    if (f.accepted === false)
+      lines.push(
+        `${runtime}: no longer accepts ${f.flag}, needed for ${f.dependsOnIt} (falls back to typing into the terminal)`,
+      );
+    if (f.accepted === null)
+      lines.push(`${runtime}: couldn't check ${f.flag} (${f.dependsOnIt})`);
   }
   return lines;
 }

@@ -162,6 +162,31 @@ export const ProviderIcon = memo(function ProviderIcon({
     );
   }
 
+  if (provider === "antigravity") {
+    // Our own neutral glyph, not Google's mark (ADR-167): an arch with a dot
+    // floating above it, drawn in the theme's text color so it reads on light
+    // and dark alike. No brand colors.
+    return (
+      <svg
+        width={size}
+        height={size}
+        viewBox="0 0 24 24"
+        role="img"
+        aria-label="Antigravity"
+        style={{ display: "block", color: page.fg }}
+      >
+        <path
+          d="M4 20a8 8 0 0 1 16 0"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="2.4"
+          strokeLinecap="round"
+        />
+        <circle cx="12" cy="6" r="2.6" fill="currentColor" />
+      </svg>
+    );
+  }
+
   // Unknown / legacy provider — neutral terminal-ish glyph.
   return (
     <svg

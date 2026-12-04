@@ -20,6 +20,7 @@ describe("ProviderIcon", () => {
     ["claude-code", "Claude"],
     ["codex", "Codex"],
     ["gemini-cli", "Gemini"],
+    ["antigravity", "Antigravity"],
     ["something-else", "Agent"], // unknown → neutral fallback glyph
     [undefined, "Agent"],
   ];
@@ -129,6 +130,14 @@ describe("provider marks render unaltered, the same on every theme", () => {
     unmount();
     return seen;
   };
+  it("Antigravity is OUR neutral glyph: it takes the theme's text color, so it differs by theme (ADR-167)", () => {
+    const colors = (["daylight", "midnight"] as const).map((theme) => {
+      act(() => useStore.setState({ theme }));
+      return mark("antigravity", "Antigravity").color;
+    });
+    expect(colors[0]).not.toBe("");
+    expect(colors[0]).not.toBe(colors[1]);
+  });
   for (const theme of ["daylight", "midnight", "void"] as const) {
     it(`${theme}: the Codex cloud is the same white, undimmed; Claude is its brand clay`, () => {
       act(() => useStore.setState({ theme }));

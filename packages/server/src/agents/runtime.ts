@@ -39,6 +39,11 @@ import { runAsServer } from "../callerContext.js";
 import { applyPresetToEnv } from "../envPresets.js";
 import { emitAgentDelta } from "../events/agents.js";
 import {
+  attachAgyPty,
+  disposeAgyInbound,
+  suspendAgyInbound,
+} from "../gateway/agyControl.js";
+import {
   disposeCodexControl,
   startCodexStatusWatch,
   suspendCodexControl,
@@ -48,6 +53,8 @@ import { instrumentPtyInput, withPtyInputSource } from "../ptyInputLog.js";
 import {
   clearAgentState,
   clearNotifications,
+  type HookEvent,
+  ingestHookEvent,
   pushServerNotification,
   pushSystemNotification,
   retractSystemNotification,
@@ -84,6 +91,7 @@ import {
 import { enrichAgent } from "./enrich.js";
 import { noteFreshStart } from "./freshStarts.js";
 import { type OomGuard, type OomVerdict, oomGuard } from "./oomGuard.js";
+import { createOsc9Scanner } from "./oscNotifications.js";
 import { refuseIfAboveCeiling } from "./permissionCeiling.js";
 import {
   cancelAllPromptTracking,
@@ -139,6 +147,8 @@ const OUTPUT_BUFFER_LIMIT = 1024 * 1024; // 1MB scrollback per attachment
  */
 export function redactArgForLog(a: string): string {
   if (a.startsWith('{"hooks"')) return '{"hooks":...}';
+  // Antigravity CLI's per-spawn inbound token (ADR-167).
+  if (a.startsWith("--csrf_token=")) return "--csrf_token=…";
   if (a.startsWith('{"mcpServers"')) return '{"mcpServers":...}';
   return a.replace(/(AUTONOMOS_(?:AGENT_)?TOKEN=)("?)[^"\s]+("?)/g, "$1$2…$3");
 }
@@ -1506,7 +1516,7 @@ export async function spawnAgent(params: SpawnParams): Promise<SpawnResult> {
   // preset that is missing or whose API key is unset THROWS here — before the
   // record is persisted or the PTY launched, so a rejected spawn leaves no
   // half-started agent.
-  if (envPreset) applyPresetToEnv(env, envPreset);
+  if (envPreset) resolved.presetEnv = applyPresetToEnv(env, envPreset);
 
   // ── Resume decisions (ADR-104) — AFTER the env is final, because a preset or
   // customEnvVar can give this agent its own CODEX_HOME; probing the server's
@@ -1514,6 +1524,24 @@ export async function spawnAgent(params: SpawnParams): Promise<SpawnResult> {
   // pushed only once the record is written, so a spawn that then fails never
   // leaves behind a notice claiming something that didn't happen.
   const pendingNotices: string[] = [];
+
+  // An integration living in the user's own CLI config (Antigravity CLI's
+  // global plugin, ADR-167): installed or checked on every spawn, reported
+  // once when it changes. A failure never blocks the spawn; the agent runs,
+  // only without status and autonomOS tools, and the operator is told.
+  if (provider.prepareIntegration) {
+    try {
+      pendingNotices.push(...provider.prepareIntegration(env));
+    } catch (err) {
+      const why = err instanceof Error ? err.message : String(err);
+      console.warn(
+        `[runtime] ${provider.displayName} integration setup failed for ${agent.name}: ${why}`,
+      );
+      pendingNotices.push(
+        `${agent.name}: couldn't set up the autonomOS integration for ${provider.displayName} (${why}). It runs without status updates or autonomOS tools.`,
+      );
+    }
+  }
 
   // Pre-flight resume check (provider-parity, ADR-049): a resume only succeeds
   // if the provider actually has a resumable session on disk. Claude Code writes
@@ -1971,6 +1999,28 @@ export async function spawnAgent(params: SpawnParams): Promise<SpawnResult> {
     );
   }
 
+  // OSC 9 notifications that mean something no hook reports (Antigravity
+  // CLI's "needs tool confirmation", ADR-167): fed through the same ingest as
+  // a hook event, for the life of the PTY.
+  const osc9Events = provider.osc9Events;
+  if (osc9Events?.length) {
+    const feed = createOsc9Scanner((text) => {
+      if (live.get(resolved.sessionId)?.pty !== pty) return;
+      const match = osc9Events.find((o) => o.text === text);
+      if (!match) return;
+      ingestHookEvent(
+        resolved.sessionId,
+        { ...match.event } as HookEvent,
+        getAgent(resolved.sessionId),
+      );
+    });
+    const sub = pty.onData(feed);
+    pty.onExit(() => sub.dispose());
+  }
+  // Antigravity CLI inbound's paste fallback types into this PTY (no-op for
+  // any agent that has no agy inbound session).
+  attachAgyPty(resolved.sessionId, pty);
+
   // The watcher's settle signal gates the prompt-delivery receipt windows —
   // they measure nothing meaningful while a startup dialog may still be
   // blocking the TUI. resolved.sessionId IS the agent id (pre-generated,
@@ -2290,6 +2340,7 @@ export async function spawnAgent(params: SpawnParams): Promise<SpawnResult> {
       resumeRetries.set(persisted.id, failure.attempt);
       live.delete(persisted.id);
       disposeCodexControl(persisted.id);
+      disposeAgyInbound(persisted.id);
       console.warn(
         `[runtime] ${persisted.id.slice(0, 8)} exited ${lifetime}ms into a resume` +
           (failure.cause === "startup-dialog"
@@ -2417,6 +2468,7 @@ export async function spawnAgent(params: SpawnParams): Promise<SpawnResult> {
       live.delete(persisted.id);
       // Tear down the Codex inbound control client (no-op for other providers).
       disposeCodexControl(persisted.id);
+      disposeAgyInbound(persisted.id);
       if (updated) {
         emitAgentDelta({
           type: "agent.exited",
@@ -2475,6 +2527,7 @@ export function killAttachment(
   cancelOomResume(agentId);
   oomGuard.release(agentId);
   disposeCodexControl(agentId);
+  disposeAgyInbound(agentId);
   // Mark exited synchronously rather than waiting for onExit to fire — gives
   // the API a deterministic post-condition for the user-killed case.
   cancelPromptTracking(agentId);
@@ -2506,6 +2559,7 @@ export function deleteAgent(agentId: UUID): boolean {
     live.delete(agentId);
   }
   disposeCodexControl(agentId);
+  disposeAgyInbound(agentId);
   cancelPromptTracking(agentId);
   cancelChannelServerCheck(agentId);
   const removed = deleteAgentRaw(agentId);
@@ -2555,6 +2609,7 @@ export function shutdownAllAttachments(): void {
     // own registry, not in `live`.)
     try {
       disposeCodexControl(agentId);
+      disposeAgyInbound(agentId);
       void managed.sidecar?.dispose();
     } catch (err) {
       // A throw here would skip every REMAINING agent's teardown and — since
@@ -2654,6 +2709,7 @@ export async function restartAgent(agentId: UUID): Promise<Agent> {
       // it (ADR-064: never drop); the respawn re-points the controller. Every
       // exit below that doesn't end with the agent running disposes it.
       suspendCodexControl(agentId);
+      suspendAgyInbound(agentId);
       // Out of `live` BEFORE the exit fires, so the old PTY's onExit takes the
       // stale-attachment return and doesn't mark the record exited mid-restart
       // (the restart-all pattern).
@@ -2750,7 +2806,10 @@ export async function restartAgent(agentId: UUID): Promise<Agent> {
   } finally {
     // Not running after all (killed, deleted, respawn failed, server
     // stopping): the kept queue has nowhere to go — drop it WITH the notice.
-    if (!restarted) disposeCodexControl(agentId);
+    if (!restarted) {
+      disposeCodexControl(agentId);
+      disposeAgyInbound(agentId);
+    }
     restartingAgents.delete(agentId);
     killedDuringRestart.delete(agentId);
   }

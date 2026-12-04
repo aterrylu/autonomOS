@@ -42,6 +42,7 @@ export const PROVIDER_VALUES = [
   "claude-code",
   "codex",
   "gemini-cli",
+  "antigravity",
 ] as const satisfies readonly Provider[];
 type NotListed = Exclude<Provider, (typeof PROVIDER_VALUES)[number]>;
 export const _allProvidersListed: NotListed extends never ? true : false = true;
@@ -94,7 +95,7 @@ const createAgentCommonShape = {
     .enum(PROVIDER_VALUES)
     .optional()
     .describe(
-      "Agent runtime/CLI to spawn (default: 'claude-code'). 'codex' = OpenAI Codex CLI, 'gemini-cli' = Google Gemini CLI. The chosen CLI must be installed on the host.",
+      "Agent runtime/CLI to spawn (default: 'claude-code'). 'codex' = OpenAI Codex CLI, 'gemini-cli' = Google Gemini CLI, 'antigravity' = Google Antigravity CLI (agy). The chosen CLI must be installed on the host.",
     ),
   envPreset: z
     .string()

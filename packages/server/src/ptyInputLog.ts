@@ -32,7 +32,8 @@ export type PtyInputSource =
   | "auto-trust"
   | "prompt-delivery"
   | "usage-queue"
-  | "handoff";
+  | "handoff"
+  | "agy-inbound";
 
 export const DEFAULT_WINDOW_MINUTES = 30;
 export const MAX_WINDOW_MINUTES = 240;

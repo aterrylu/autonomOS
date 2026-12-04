@@ -190,6 +190,42 @@ export interface AgentProvider {
   ): boolean;
 
   /**
+   * Optional: install or check an integration that lives in the user's OWN
+   * CLI config rather than in per-process flags (Antigravity CLI's global
+   * plugin, ADR-167). Called on every spawn, after the env is final and before
+   * the PTY starts. Returns notices for the operator (empty when nothing
+   * changed). May throw: the runtime reports it and spawns anyway, since the
+   * agent still works, only without status and autonomOS tools.
+   */
+  prepareIntegration?(env: Record<string, string>): string[];
+
+  /**
+   * Optional: OSC 9 desktop notifications the CLI writes to its terminal that
+   * mean something no hook reports, each mapped to a Claude-Code-shaped event
+   * the status machine already understands. Matched against the whole OSC 9
+   * text, exactly as a real render showed it.
+   */
+  readonly osc9Events?: ReadonlyArray<{
+    text: string;
+    event: Readonly<Record<string, unknown>>;
+  }>;
+
+  /**
+   * Optional: for a runtime whose hooks are global and whose conversation id
+   * is learned after spawn (Antigravity CLI), read a raw hook event's
+   * conversation facts. The hook route then accepts only events of the
+   * conversation the agent is bound to (agents/conversationBinding.ts) and
+   * stores that id as `providerThreadId`.
+   */
+  conversationOf?(raw: Record<string, unknown>): {
+    id: string | undefined;
+    /** This event starts a conversation (may bind or rebind the agent). */
+    isStart: boolean;
+    /** Directories the event says it ran in. */
+    workspaces: string[];
+  };
+
+  /**
    * Optional: translate a native hook event into CC-shaped vocabulary so the
    * shared status derivation can consume it. Return null to drop the event
    * (e.g. streaming chunks with no lifecycle meaning). The returned object
@@ -266,7 +302,14 @@ export interface ProviderCapabilities {
      * - "pty-injection": reserved; no provider currently uses it.
      * - "none": no inbound path at all — the router fails loud.
      */
-    inboundMethod: "channels" | "manual-queue" | "pty-injection" | "none";
+    /** `local-api`: the CLI's own local server (Antigravity CLI's language
+     *  server, ADR-167), with a paste fallback. */
+    inboundMethod:
+      | "channels"
+      | "manual-queue"
+      | "pty-injection"
+      | "local-api"
+      | "none";
   };
   /** Can pre-set session ID at spawn time */
   presetSessionId: boolean;
@@ -367,12 +410,20 @@ export interface ResolvedSpawnOptions extends SpawnOptions {
   sidecarEndpoint?: string;
 
   /**
-   * Codex only: the persisted conversation thread id to resume. Set by the
-   * runtime when re-spawning an agent that previously captured a thread, so the
-   * provider can emit `codex resume <threadId> --remote` instead of a fresh
-   * `--remote` (which would fork a new, empty thread). Undefined on first spawn.
+   * The persisted conversation id to resume, for runtimes that learn it after
+   * spawn: Codex's thread (`codex resume <threadId> --remote` instead of a
+   * fresh, empty thread) and Antigravity CLI's conversation
+   * (`agy --conversation <id>`). Undefined on first spawn.
    */
   providerThreadId?: string;
+
+  /**
+   * Exactly the vars this agent's env preset injected (ADR-067), set by the
+   * runtime before buildArgs. Lets a provider tell a deliberate per-agent
+   * choice (a preset's GEMINI_API_KEY) from one merely inherited from the
+   * operator's environment. Undefined without a preset.
+   */
+  presetEnv?: Readonly<Record<string, string>>;
 
   /**
    * Set by the runtime from prepareSpawn's result, before the startup watcher

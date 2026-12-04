@@ -37,6 +37,7 @@ import { emitPendingHandoffCount } from "../handoffDelivery.js";
 import { enqueueHandoff } from "../handoffQueue.js";
 import { getProvider } from "../providers/index.js";
 import { batchGetTitles } from "../titleCache.js";
+import { type AgyDeliveryResult, deliverToAgy } from "./agyControl.js";
 import {
   type CodexDeliveryResult,
   deliverToCodex,
@@ -304,6 +305,13 @@ const NOT_YET_DELIVERED: CodexDeliveryResult = {
     "and is retried automatically, so do NOT re-send it",
 };
 
+const AGY_NOT_YET_DELIVERED: AgyDeliveryResult = {
+  delivered: false,
+  reason:
+    "Antigravity CLI hasn't accepted it yet — it stays queued and is " +
+    "retried automatically, so do NOT re-send it",
+};
+
 /**
  * Wait for a Codex delivery to reach a terminal outcome, but never longer than
  * the ack window.
@@ -317,12 +325,13 @@ const NOT_YET_DELIVERED: CodexDeliveryResult = {
  * stops a pending window holding the process open, the second stops a 2s timer
  * outliving a 0.2ms delivery.
  */
-async function awaitDelivery(
-  pending: Promise<CodexDeliveryResult>,
-): Promise<CodexDeliveryResult> {
+async function awaitDelivery<T extends { readonly delivered: boolean }>(
+  pending: Promise<T>,
+  notYet: T = NOT_YET_DELIVERED as unknown as T,
+): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const expired = new Promise<CodexDeliveryResult>((resolve) => {
-    timer = setTimeout(resolve, deliveryAckMs, NOT_YET_DELIVERED);
+  const expired = new Promise<T>((resolve) => {
+    timer = setTimeout(resolve, deliveryAckMs, notYet);
     timer.unref?.();
   });
   try {
@@ -384,6 +393,33 @@ async function routeToAgent(
       return `Message to Codex agent "${targetName}" was NOT delivered — ${delivery.reason}.`;
     }
     logAccepted(fromSessionId, sender, codexTarget.id, targetName, content);
+    return null;
+  }
+
+  // Antigravity CLI: through agy's own local API, or typed into its terminal
+  // as the fallback (gateway/agyControl.ts, ADR-167). Before the
+  // connected-agent path: agy's channel server holds a socket too, but agy
+  // ignores channel pushes.
+  const agyTarget = resolveRunningAgyAgent(targetName);
+  if (agyTarget) {
+    if (agyTarget.id === fromSessionId) return "Cannot send to yourself.";
+    const sender = await resolveSenderIdentity(fromSessionId);
+    const delivery = await awaitDelivery(
+      deliverToAgy(
+        agyTarget.id,
+        formatInbound(sender.name, sender.uri, content),
+      ),
+      AGY_NOT_YET_DELIVERED,
+    );
+    if (!delivery.delivered) {
+      return `Message to Antigravity CLI agent "${targetName}" was NOT delivered — ${delivery.reason}.`;
+    }
+    logAccepted(fromSessionId, sender, agyTarget.id, targetName, content);
+    if (delivery.via === "paste" && meta) {
+      meta.note =
+        `Accepted — typed into "${targetName}"'s terminal (Antigravity CLI's ` +
+        "local API is unavailable, so there's no read receipt).";
+    }
     return null;
   }
 
@@ -507,6 +543,16 @@ async function routeToAgent(
 }
 
 /** Resolve a RUNNING Codex agent by id-or-name (for daemon-based inbound). */
+function resolveRunningAgyAgent(idOrName: string): { id: string } | null {
+  const byId = getAgent(idOrName);
+  if (byId?.provider === "antigravity" && byId.status === "running")
+    return byId;
+  const byName = resolveAgentByName(idOrName);
+  if (byName?.provider === "antigravity" && byName.status === "running")
+    return byName;
+  return null;
+}
+
 function resolveRunningCodexAgent(idOrName: string): { id: string } | null {
   const byId = getAgent(idOrName);
   if (byId?.provider === "codex" && byId.status === "running") return byId;

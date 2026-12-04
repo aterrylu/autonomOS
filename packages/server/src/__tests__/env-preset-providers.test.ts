@@ -263,6 +263,22 @@ const PROVIDER_PRESETS: Record<string, Fixture> = {
       GOOGLE_GEMINI_BASE_URL: "https://generativelanguage.googleapis.com",
     },
   },
+  antigravity: {
+    source: "https://antigravity.google/docs/install (Gemini API key)",
+    env: {
+      GEMINI_API_KEY: KEY,
+      GOOGLE_GEMINI_BASE_URL: "https://your-endpoint.example.com",
+    },
+  },
+  "antigravity-adc": {
+    source:
+      "https://antigravity.google/docs/install (Application Default Credentials)",
+    env: {
+      AGY_ADC_AUTH: "true",
+      GOOGLE_CLOUD_QUOTA_PROJECT: "<project>",
+      GOOGLE_CLOUD_LOCATION: "us-central1",
+    },
+  },
   "gemini-vertex": {
     source:
       "https://github.com/google-gemini/gemini-cli/blob/main/docs/get-started/authentication.mdx",
