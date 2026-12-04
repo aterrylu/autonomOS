@@ -21,7 +21,8 @@
  * Fallback: if this agy doesn't accept the flag (a self-update removed it) or
  * never reports its port, messages are TYPED into its terminal instead
  * (bracketed paste + Enter), held while agy says an approval dialog is open
- * (OSC 9 → status needs_input), because a typed Enter would answer the dialog.
+ * (its OSC 9, tracked per tool step in agyInbound.ts, or status needs_input),
+ * because a typed Enter would answer the dialog.
  * The operator is told loudly when that happens. A paste has no receipt: it
  * counts as accepted once the Enter is written, the same "written to an open
  * channel" meaning ADR-064 gives Claude Code's channel socket.

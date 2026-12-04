@@ -839,7 +839,7 @@ hooksIngestRouter.post("/:sessionId", async (c) => {
       // Provider explicitly dropped this event (logged with reason at
       // provider level). Echo at the route level for sessionId correlation.
       console.debug(
-        `[hooks] ${sessionId.slice(0, 8)} provider=${provider.name} dropped event: ${String(rawBody.hook_event_name)}`,
+        `[hooks] ${sessionId.slice(0, 8)} provider=${provider.name} dropped event: ${String(rawBody.hook_event_name ?? rawBody.hookEventName)}`,
       );
       return c.json({ ok: true, event: "dropped", sessionId });
     }
