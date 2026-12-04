@@ -36,7 +36,9 @@ import {
   legacyModeWasClamped,
   normalizeStoredPermission,
   PERMISSION_RUNTIMES,
+  PERMISSION_SOURCES,
   type PermissionMode,
+  type PermissionSource,
   type Provider,
   permissionFromLegacyMode,
   permissionModeFromLegacy,
@@ -204,6 +206,15 @@ function loadFromDisk(): Map<UUID, Agent> {
       // Keep the legacy projection consistent with what actually runs.
       if (PERMISSION_RUNTIMES.includes(provider) && data.permission)
         data.permissionMode = legacyModeFor(data.permission);
+      // A provenance this build doesn't know (hand-edit, or a newer build's
+      // value) is dropped rather than shown: "unknown" beats a wrong label.
+      if (
+        data.permissionSource !== undefined &&
+        !(PERMISSION_SOURCES as readonly string[]).includes(
+          data.permissionSource,
+        )
+      )
+        delete data.permissionSource;
       map.set(data.id, data);
     } catch (err) {
       console.warn(`Skipping unreadable agent file ${entry}: ${err}`);
@@ -562,6 +573,7 @@ export function markRunning(
       | "startedAt"
       | "providerThreadId"
       | "permission"
+      | "permissionSource"
       | "permissionMode"
       | "permissionMigratedFrom"
       | "envPreset"
@@ -681,6 +693,8 @@ export function buildAgent(params: {
   /** The runtime-native setting (ADR-115). Given → the legacy projection is
    *  derived from it; omitted → derived from \`permissionMode\`. */
   permission?: RuntimePermission;
+  /** Where \`permission\` came from (ADR-168); omitted → not recorded. */
+  permissionSource?: PermissionSource;
   template?: string;
   managerId?: UUID | null;
   project?: string;
@@ -708,6 +722,9 @@ export function buildAgent(params: {
     permissionMode: params.permission
       ? legacyModeFor(params.permission)
       : (params.permissionMode ?? DEFAULT_PERMISSION_MODE),
+    ...(params.permissionSource
+      ? { permissionSource: params.permissionSource }
+      : {}),
     status: params.status ?? "running",
     provider: params.provider,
     providerSessionId: params.providerSessionId,

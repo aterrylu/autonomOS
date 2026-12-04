@@ -22,6 +22,7 @@ import {
   parseRuntimePermission,
   permissionFromLegacyMode,
   RUNTIME_PERMISSIONS,
+  resolvePermission,
   widerAxes,
 } from "@autonomos/core";
 
@@ -295,5 +296,68 @@ describe("permissiveness: neverAsks and widerAxes (ADR-138)", () => {
             `${r} ${axis.key}=${v.value} has no rank`,
           );
       }
+  });
+});
+
+describe("resolvePermission — the one precedence order (ADR-168)", () => {
+  const cc = (v: string) =>
+    completePermission("claude-code", { "permission-mode": v });
+  const all = {
+    runtime: "claude-code" as const,
+    requested: { permission: cc("dontAsk"), legacy: false },
+    record: cc("acceptEdits"),
+    template: { permission: cc("plan"), legacy: false },
+    operatorDefault: cc("auto"),
+  };
+  it("explicit > record > template > operator default > built-in", () => {
+    const steps: Array<[Partial<typeof all>, string, string]> = [
+      [{}, "dontAsk", "explicit"],
+      [{ requested: undefined }, "acceptEdits", "record"],
+      [{ requested: undefined, record: undefined }, "plan", "template"],
+      [
+        { requested: undefined, record: undefined, template: undefined },
+        "auto",
+        "operator-default",
+      ],
+      [
+        {
+          requested: undefined,
+          record: undefined,
+          template: undefined,
+          operatorDefault: undefined,
+        },
+        "manual",
+        "built-in",
+      ],
+    ];
+    for (const [drop, value, source] of steps) {
+      const r = resolvePermission({ ...all, ...drop });
+      assert.equal(r.permission.values["permission-mode"], value, source);
+      assert.equal(r.source, source);
+    }
+  });
+  it("a legacy spelling is labeled as such", () => {
+    assert.equal(
+      resolvePermission({
+        runtime: "claude-code",
+        requested: { permission: cc("manual"), legacy: true },
+      }).source,
+      "explicit-legacy",
+    );
+    assert.equal(
+      resolvePermission({
+        runtime: "claude-code",
+        template: { permission: cc("plan"), legacy: true },
+      }).source,
+      "template-legacy",
+    );
+  });
+  it("refuses an input in another runtime's values", () => {
+    assert.throws(() =>
+      resolvePermission({
+        runtime: "codex",
+        operatorDefault: cc("auto"),
+      }),
+    );
   });
 });

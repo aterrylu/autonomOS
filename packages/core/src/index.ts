@@ -5,6 +5,7 @@ export * from "./types/envPreset";
 export * from "./types/events";
 export * from "./types/gateway";
 export * from "./types/handoff";
+export * from "./types/permissionResolution";
 export * from "./types/permissions";
 export * from "./types/provider";
 export * from "./types/runtimePermissions";

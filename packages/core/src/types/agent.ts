@@ -11,6 +11,7 @@
  */
 
 import type { AgentActivityState } from "./api";
+import type { PermissionSource } from "./permissionResolution";
 import type { PermissionMode } from "./permissions";
 import type { RuntimePermission } from "./runtimePermissions";
 
@@ -69,6 +70,11 @@ export interface Agent {
    *  Claude Code `auto`): absent is honest, a nearest guess was a lie that
    *  callers echoed back. Never drives a spawn of an existing record. */
   permissionMode?: PermissionMode;
+
+  /** Where `permission` came from when it was last decided (ADR-168,
+   *  `resolvePermission`). A body-less resume keeps it: the record's own
+   *  provenance survives restarts. Absent on records written before it. */
+  permissionSource?: PermissionSource;
 
   /** Set when the load-time migration found a shared-vocabulary mode this
    *  runtime never supported (Codex auto/plan). The next spawn tells the user
