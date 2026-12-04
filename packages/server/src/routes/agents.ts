@@ -24,7 +24,10 @@ import {
   getAgentAnalytics,
 } from "../agents/analytics.js";
 import { enrichAgent } from "../agents/enrich.js";
-import { parsePermissionInput } from "../agents/permissionInput.js";
+import {
+  DEPRECATED_PERMISSION_MODE_NOTE,
+  parsePermissionInput,
+} from "../agents/permissionInput.js";
 import {
   getAttachment,
   isAgentLive,
@@ -477,7 +480,18 @@ agentsRouter.post("/", async (c) => {
       // keep the resumed agent's existing preset.
       envPreset: body.envPreset,
     });
-    return c.json(enrichAgent(result.agent), 201);
+    // A caller still sending the deprecated permissionMode (an agent whose
+    // context holds the old schema) is told so (ADR-169); everyone else gets
+    // the record exactly as before.
+    return c.json(
+      body.permissionMode !== undefined
+        ? {
+            ...enrichAgent(result.agent),
+            notice: DEPRECATED_PERMISSION_MODE_NOTE,
+          }
+        : enrichAgent(result.agent),
+      201,
+    );
   } catch (err) {
     // Let the boot-window case reach onError, which owns the 503 + Retry-After
     // shape. Re-throwing rather than duplicating that response here keeps one

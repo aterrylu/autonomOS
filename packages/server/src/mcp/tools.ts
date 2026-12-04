@@ -92,14 +92,10 @@ export const TOOL_CREATE_AGENT: ToolDef = {
         description:
           "Agent id to fork from — child inherits parent's conversation context. Mutually exclusive with resumeSessionId.",
       },
-      permissionMode: {
-        type: "string",
-        enum: ["ask", "auto", "plan", "bypass"],
-        // NO `default` key: omission PRESERVES a resumed agent's setting, so an
-        // advertised default would teach clients to re-level it on resume.
-        description:
-          "DEPRECATED — pass `permission` instead. The old shared ask/auto/plan/bypass vocabulary, still accepted and mapped to exactly what it always ran on each runtime.",
-      },
+      // `permissionMode` is no longer ADVERTISED (ADR-169): deprecated, so a
+      // client learns only `permission`. Still accepted on the wire (the
+      // channel server forwards it to POST /api/agents, which honors it and
+      // returns a deprecation notice).
       permission: {
         type: "string",
         // Deliberately free text, not an enum: the valid values depend on
@@ -271,12 +267,8 @@ export const TOOL_CREATE_TEMPLATE: ToolDef = {
         description:
           "System prompt appended to the agent's CC session. Defines the agent's behavior and responsibilities.",
       },
-      permissionMode: {
-        type: "string",
-        enum: ["ask", "auto", "plan", "bypass"],
-        description:
-          "DEPRECATED — pass `permissions` instead. The old shared ask/auto/plan/bypass vocabulary, still accepted and mapped to exactly what it always ran on each runtime.",
-      },
+      // `permissionMode` is not advertised (ADR-169): still accepted, reported
+      // as unsaved (ADR-168 Q1).
       permissions: {
         type: "object",
         description:

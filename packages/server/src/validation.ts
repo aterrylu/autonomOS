@@ -30,7 +30,7 @@
  * those would turn a documented fallback into a 400.
  */
 
-import { PERMISSION_MODES, type Provider } from "@autonomos/core";
+import type { Provider } from "@autonomos/core";
 import type { Context } from "hono";
 import { type ZodType, z } from "zod";
 import { badRequest, HttpError } from "./httpError.js";
@@ -125,24 +125,10 @@ export const createAgentShape = {
     .describe(
       "Agent id to fork from — child inherits parent's conversation context. Mutually exclusive with resumeSessionId.",
     ),
-  // Deliberately the CURRENT values only, matching mcp/tools.ts exactly.
-  // Adding the legacy spelling here would publish it in the machine-readable
-  // `enum` — the field a model actually trusts — teaching "default" as
-  // current to every client reading this schema, and making the two MCP
-  // transports advertise different vocabularies. That divergence is the bug
-  // class this PR closes, not one to reintroduce.
-  //
-  // Backward compatibility lives where it is needed instead: autonomOS-
-  // spawned agents reach create_agent through the CHANNEL server, which
-  // forwards to POST /api/agents, and that route normalizes the legacy
-  // spelling. This schema is read by external clients, which see the
-  // current vocabulary and have no old one to hold onto.
-  permissionMode: z
-    .enum(PERMISSION_MODES)
-    .optional()
-    .describe(
-      "DEPRECATED — pass `permission` instead. The old shared ask/auto/plan/bypass vocabulary, still accepted and mapped to exactly what it always ran on each runtime.",
-    ),
+  // `permissionMode` is NOT advertised (ADR-169): it is deprecated, so a
+  // client reading this schema learns only `permission`. It is still
+  // ACCEPTED on the wire: mcp.ts registers create_agent with a passthrough
+  // object and validates the legacy value itself.
   permission: z
     .string()
     .optional()
@@ -259,12 +245,8 @@ export const createTemplateShape = {
     .describe(
       "System prompt appended to the agent's CC session. Defines the agent's behavior and responsibilities.",
     ),
-  permissionMode: z
-    .enum(PERMISSION_MODES)
-    .optional()
-    .describe(
-      "DEPRECATED — pass `permissions` instead. The old shared ask/auto/plan/bypass vocabulary, still accepted and mapped to exactly what it always ran on each runtime.",
-    ),
+  // `permissionMode` is not advertised (ADR-169); see createAgentShape. The
+  // REST schema below still declares it, to report it.
   permissions: z
     .record(z.string(), z.string())
     .optional()

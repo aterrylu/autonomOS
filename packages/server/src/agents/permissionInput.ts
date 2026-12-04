@@ -82,3 +82,9 @@ export function parseTemplatePermissions(
   }
   return { ok: true, permissions: out };
 }
+
+/** Returned to a caller that still sends the deprecated `permissionMode`
+ *  to create_agent (ADR-169): it is accepted and runs exactly what it always
+ *  ran, but no schema advertises it any more. */
+export const DEPRECATED_PERMISSION_MODE_NOTE =
+  "`permissionMode` is deprecated and no longer advertised: pass `permission` in the runtime's own values instead (claude-code: e.g. `acceptEdits`; codex: e.g. `approval_policy=never`; gemini-cli: e.g. `auto_edit`). This request was honored as what that mode has always run.";

@@ -35,6 +35,7 @@ import {
 import type { IPty } from "node-pty";
 import { spawn } from "node-pty";
 import { writeAgentTokenFile } from "../agentCredentials.js";
+import { runAsServer } from "../callerContext.js";
 import { applyPresetToEnv } from "../envPresets.js";
 import { emitAgentDelta } from "../events/agents.js";
 import {
@@ -83,6 +84,7 @@ import {
 import { enrichAgent } from "./enrich.js";
 import { noteFreshStart } from "./freshStarts.js";
 import { type OomGuard, type OomVerdict, oomGuard } from "./oomGuard.js";
+import { refuseIfAboveCeiling } from "./permissionCeiling.js";
 import {
   cancelAllPromptTracking,
   cancelPromptTracking,
@@ -889,8 +891,9 @@ export class SpawnError extends Error {
     | "PROVIDER_MISMATCH"
     | "SERVER_STOPPING"
     | "RESTART_IN_PROGRESS"
-    | "AGENT_NOT_FOUND";
-  readonly status: 400 | 404 | 409 | 422 | 503;
+    | "AGENT_NOT_FOUND"
+    | "ABOVE_OPERATOR_DEFAULT";
+  readonly status: 400 | 403 | 404 | 409 | 422 | 503;
   constructor(
     code: SpawnError["code"],
     status: SpawnError["status"],
@@ -1405,6 +1408,26 @@ export async function spawnAgent(params: SpawnParams): Promise<SpawnResult> {
   let permissionSource: PermissionSource | undefined =
     decided.source === "record" ? agent.permissionSource : decided.source;
 
+  // ADR-169: an AGENT may not start anything wider than the operator's
+  // default, whichever rule chose it: an explicit request, a template pin
+  // (agents can write templates), or a record it revives through
+  // create_agent's resume (otherwise a bypass worker comes back under its
+  // control). Checked before anything is written; human and server-internal
+  // spawns never reach a refusal.
+  const ceilingRefusal = refuseIfAboveCeiling(
+    permission,
+    resolution === "reattach"
+      ? `resuming agent "${agent.name}"`
+      : `spawning agent "${agent.name}"`,
+    provider.displayName,
+  );
+  if (ceilingRefusal)
+    throw new SpawnError("ABOVE_OPERATOR_DEFAULT", 403, ceilingRefusal);
+  // What was checked: a resume can still change the value below (a resumed
+  // conversation that runs something else, or one that can't take a change),
+  // and the FINAL value is checked again before anything is written.
+  const ceilingChecked = permission;
+
   // A resume that CHANGES autonomy is worth a line in the log either way. The
   // change is legitimate (the caller asked for it), but "this agent's autonomy
   // changed and nothing said so" is precisely the class of silence that made
@@ -1665,6 +1688,20 @@ export async function spawnAgent(params: SpawnParams): Promise<SpawnResult> {
     // The request didn't apply: the record's own provenance stands.
     permissionSource = agent.permissionSource;
     resolved.permission = lock.effective;
+  }
+
+  // ADR-169, second half: the value the process will REALLY run. A resumed
+  // conversation can run wider than its record said (correction above) or
+  // keep a wider setting it was created with (lock), and an agent must not
+  // reach that through a resume either. Nothing has been written yet.
+  if (!samePermission(permission, ceilingChecked)) {
+    const finalRefusal = refuseIfAboveCeiling(
+      permission,
+      `resuming agent "${agent.name}"`,
+      provider.displayName,
+    );
+    if (finalRefusal)
+      throw new SpawnError("ABOVE_OPERATOR_DEFAULT", 403, finalRefusal);
   }
 
   // A legacy shared-vocabulary mode this runtime never had (Codex auto/plan):
@@ -2541,24 +2578,29 @@ async function respawnAgent(
   opts: { fromRestart?: boolean } = {},
 ): Promise<void> {
   const tmpl = a.template ? getTemplate(a.template) : null;
-  await spawnAgent({
-    fromRestart: opts.fromRestart,
-    workingDirectory: a.workingDirectory,
-    resumeAgentId: a.id,
-    name: a.name,
-    // NO permission (ADR-167/168): a reattach resolves to the record spawnAgent
-    // re-reads itself. Passing the record's value back made it an EXPLICIT
-    // request, which overwrote the record's provenance (`permissionSource`)
-    // with "explicit" on every restart — the guard matrix caught it.
-    appendSystemPrompt: tmpl?.systemPrompt,
-    template: a.template,
-    managerId: a.managerId,
-    project: a.project,
-    provider: a.provider,
-    // Re-apply the record's env preset so a model override survives a restart /
-    // crash-net respawn (ADR-067).
-    envPreset: a.envPreset,
-  });
+  // A record-driven respawn is server-internal by definition (agents reach no
+  // restart/attach route), so it never runs as the agent whose request
+  // happened to arm its timer (ADR-169).
+  await runAsServer(() =>
+    spawnAgent({
+      fromRestart: opts.fromRestart,
+      workingDirectory: a.workingDirectory,
+      resumeAgentId: a.id,
+      name: a.name,
+      // NO permission (ADR-167/168): a reattach resolves to the record spawnAgent
+      // re-reads itself. Passing the record's value back made it an EXPLICIT
+      // request, which overwrote the record's provenance (`permissionSource`)
+      // with "explicit" on every restart — the guard matrix caught it.
+      appendSystemPrompt: tmpl?.systemPrompt,
+      template: a.template,
+      managerId: a.managerId,
+      project: a.project,
+      provider: a.provider,
+      // Re-apply the record's env preset so a model override survives a restart /
+      // crash-net respawn (ADR-067).
+      envPreset: a.envPreset,
+    }),
+  );
 }
 
 /** Agents with a single-agent restart in flight (see restartAgent). */
