@@ -25450,6 +25450,17 @@ var MCP_INSTRUCTIONS = [
   "A `schedule://<name>` from_uri is NOT an agent \u2014 it names the scheduled task that fired the prompt. Schedules cannot receive replies: just do the task. To inspect or change that schedule, use get_schedule/update_schedule/delete_schedule with its name."
 ].join("\n");
 
+// packages/server/src/channel-server/agentListLine.ts
+function formatAgentLine(a) {
+  return [
+    `${a.name} (${a.uri}) \u2014 ${a.status}`,
+    // The runtime's own values (ADR-115); the legacy mode only from an older
+    // server that doesn't send them.
+    a.permission ? ` \u2014 ${a.permission}` : a.permissionMode ? ` \u2014 ${a.permissionMode}` : "",
+    a.permissionSource ? ` (from ${a.permissionSource})` : ""
+  ].join("");
+}
+
 // packages/server/src/channel-server/createAgentBody.ts
 function createAgentRequestBody(args, callerName) {
   return {
@@ -25792,14 +25803,7 @@ mcp.setRequestHandler(CallToolRequestSchema, async (req) => {
           ]
         };
       }
-      const lines = agents.map(
-        (a) => [
-          `${a.name} (${a.uri}) \u2014 ${a.status}`,
-          // The runtime's own values (ADR-115); the legacy mode only from an
-          // older server that doesn't send them.
-          a.permission ? ` \u2014 ${a.permission}` : a.permissionMode ? ` \u2014 ${a.permissionMode}` : ""
-        ].join("")
-      );
+      const lines = agents.map(formatAgentLine);
       return { content: [{ type: "text", text: lines.join("\n") }] };
     }
     case "create_agent": {

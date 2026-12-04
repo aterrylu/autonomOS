@@ -69,8 +69,14 @@ const {
   patchAgent,
   _resetCacheForTesting,
 } = await import("../agents/store.js");
-const { PERMISSION_SOURCES, RUNTIME_PERMISSIONS, completePermission } =
-  await import("@autonomos/core");
+const {
+  PERMISSION_SOURCES,
+  RUNTIME_PERMISSIONS,
+  completePermission,
+  toAgentTreeNode,
+} = await import("@autonomos/core");
+const { getAgentList } = await import("../gateway/router.js");
+const { getAgentToken } = await import("../agentCredentials.js");
 
 const cwd = mkdtempSync(join(tmpdir(), "aos-perm-matrix-"));
 let seen: ResolvedSpawnOptions[] = [];
@@ -134,6 +140,13 @@ interface Target {
   resumeAgentId?: UUID;
 }
 
+/** What the create_agent caller is told: the new record (ADR-168 PR C). */
+interface CallerResult {
+  id: string;
+  permission?: { values: Record<string, string> };
+  permissionSource?: string;
+}
+
 async function viaRest(req: Req, t: Target = {}) {
   const res = await agentsRouter.request("/", {
     method: "POST",
@@ -147,7 +160,11 @@ async function viaRest(req: Req, t: Target = {}) {
       resumeAgentId: t.resumeAgentId,
     }),
   });
-  assert.ok(res.status < 300, `REST: ${res.status} ${await res.text()}`);
+  assert.ok(
+    res.status < 300,
+    `REST: ${res.status} ${await res.clone().text()}`,
+  );
+  return (await res.json()) as CallerResult;
 }
 
 let mcp: Client;
@@ -163,6 +180,7 @@ async function viaMcp(req: Req, t: Target = {}) {
     },
   })) as { isError?: boolean; content: Array<{ text: string }> };
   assert.ok(!r.isError, `MCP: ${r.content[0]?.text}`);
+  return JSON.parse(r.content[0].text) as CallerResult;
 }
 
 async function viaChannel(req: Req, t: Target = {}) {
@@ -185,8 +203,10 @@ async function viaChannel(req: Req, t: Target = {}) {
   });
   assert.ok(
     res.status < 300,
-    `channel→REST: ${res.status} ${await res.text()}`,
+    `channel→REST: ${res.status} ${await res.clone().text()}`,
   );
+  // The channel server relays this JSON to the calling agent verbatim.
+  return (await res.json()) as CallerResult;
 }
 
 const SURFACES = {
@@ -194,6 +214,42 @@ const SURFACES = {
   "HTTP MCP create_agent": viaMcp,
   "channel-server create_agent": viaChannel,
 } as const;
+
+/** Every place that SHOWS an agent's permission reports the same value and
+ *  source the spawn decided: the create_agent result, list_agents, the
+ *  org-chart tree node, and the statusline's /self (ADR-168 PR C). */
+async function assertEveryReaderSees(
+  where: string,
+  told: CallerResult,
+  value: string,
+  source: PermissionSource,
+) {
+  assert.equal(
+    told.permission?.values["permission-mode"],
+    value,
+    `${where}: result value`,
+  );
+  assert.equal(told.permissionSource, source, `${where}: result source`);
+  const listed = (await getAgentList()).find((a) => a.sessionId === told.id);
+  assert.ok(listed, `${where}: list_agents shows the new agent`);
+  assert.equal(listed.permission, value, `${where}: list_agents value`);
+  assert.equal(listed.permissionSource, source, `${where}: list_agents source`);
+  const rec = getAgent(told.id as UUID);
+  assert.ok(rec);
+  assert.equal(
+    toAgentTreeNode(rec).permissionSource,
+    source,
+    `${where}: tree node source`,
+  );
+  const self = (await (
+    await agentsRouter.request(`/${told.id}/self`, {
+      // /self authenticates with the agent's OWN token, minted at spawn.
+      headers: { "X-Agent-Token": getAgentToken(told.id) ?? "" },
+    })
+  ).json()) as { permission: string; permissionSource: string };
+  assert.equal(self.permission, value, `${where}: /self value`);
+  assert.equal(self.permissionSource, source, `${where}: /self source`);
+}
 
 // ── Recording what happened ──────────────────────────────────────────────────
 
@@ -341,8 +397,9 @@ for (const [surface, run] of Object.entries(SURFACES)) {
     for (const source of FRESH_SOURCES) {
       it(`${source} → ${EXPECT[source]}`, async () => {
         setOperatorDefault(source !== "built-in");
-        await run(REQUEST[source]);
+        const told = await run(REQUEST[source]);
         assertOutcome(`${surface} fresh`, EXPECT[source], source, source);
+        await assertEveryReaderSees(surface, told, EXPECT[source], source);
       });
     }
   });

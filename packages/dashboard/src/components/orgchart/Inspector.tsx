@@ -2,6 +2,7 @@ import {
   type AgentAnalytics,
   type AgentMessageStats,
   type AgentTreeNode,
+  describePermissionSource,
   formatPermission,
   neverAsks,
   PERMISSION_MODE_INFO,
@@ -454,6 +455,7 @@ export function OrgInspector({
   // The canonical value (ADR-115); the legacy label only for a record from a
   // server that predates it.
   const permission = node.permission ?? s?.permission;
+  const permissionSource = node.permissionSource ?? s?.permissionSource;
   const cwd = s?.workingDirectory;
   const exitReason = s?.exitReason?.replace("_", " ");
   // What the CLI itself last reported (Claude Code hooks), which can differ
@@ -586,6 +588,16 @@ export function OrgInspector({
             style={{ color: amber, background: `${amber}26` }}
           >
             never asks
+          </span>
+        )}
+        {permissionSource && (
+          <span
+            data-permission-source={permissionSource}
+            className="basis-full text-[10px]"
+            style={{ color: tokens.muted }}
+            title="Which rule chose this setting when the agent was spawned (ADR-168)."
+          >
+            from {describePermissionSource(permissionSource)}
           </span>
         )}
       </span>,

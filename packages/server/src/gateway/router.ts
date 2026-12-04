@@ -550,5 +550,6 @@ export async function getAgentList(): Promise<AgentInfo[]> {
       status: "running",
       permissionMode: legacyModeOf(a),
       permission: a.permission ? formatPermission(a.permission) : undefined,
+      permissionSource: a.permissionSource,
     }));
 }

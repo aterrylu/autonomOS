@@ -474,6 +474,54 @@ describe("selection + inspector", () => {
     expect(row()?.querySelector("[data-live-permission]")).toBeNull();
   });
 
+  it("Permissions says which rule chose the setting, and says nothing when that's unknown (ADR-168)", async () => {
+    tree([
+      node("D", "running", [], {
+        permission: completePermission("claude-code", {
+          "permission-mode": "auto",
+        }),
+        permissionSource: "operator-default",
+      }),
+      // The tree node lacks it (an older server's tree, or a push that raced
+      // the record): the session record's value is used.
+      node("T", "running", [], {
+        permission: completePermission("claude-code", {
+          "permission-mode": "plan",
+        }),
+      }),
+      node("U", "running", [], {
+        permission: completePermission("claude-code", {
+          "permission-mode": "dontAsk",
+        }),
+      }),
+    ]);
+    useStore.setState({
+      sessions: [
+        session("D"),
+        session("T", { permissionSource: "template" }),
+        session("U"),
+      ],
+    });
+    render(<HierarchyPanel />);
+    await waitFor(() => expect(card("U")).not.toBeNull());
+    const source = () =>
+      document.querySelector(
+        "[data-org-inspector-permission] [data-permission-source]",
+      ) as HTMLElement | null;
+    fireEvent.click(card("D") as HTMLElement);
+    expect(source()).toHaveTextContent("from your default");
+    expect(source()?.dataset.permissionSource).toBe("operator-default");
+    fireEvent.click(card("T") as HTMLElement);
+    expect(source()).toHaveTextContent("from its template");
+    // Unknown provenance (pre-ADR-168 record, or corrected on resume): no
+    // guessed label.
+    fireEvent.click(card("U") as HTMLElement);
+    expect(
+      document.querySelector("[data-org-inspector-permission]"),
+    ).not.toBeNull();
+    expect(source()).toBeNull();
+  });
+
   it("the inspector shows status, config and team, and its chips move the selection", async () => {
     fleet();
     render(<HierarchyPanel />);

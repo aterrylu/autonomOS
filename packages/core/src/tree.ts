@@ -99,6 +99,7 @@ export function toAgentTreeNode(a: Agent): Omit<AgentTreeNode, "children"> {
     provider: a.provider,
     permissionMode: legacyModeOf(a),
     permission: a.permission,
+    permissionSource: a.permissionSource,
   };
 }
 
