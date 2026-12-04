@@ -22,7 +22,6 @@ import {
   buildBaseEnv,
   buildSystemPrompt,
   commonBinaryCandidates,
-  effectivePermission,
   HOOK_CMD,
   resolveBinaryFromCandidates,
 } from "./shared.js";
@@ -143,10 +142,7 @@ export const geminiCliProvider: AgentProvider = {
 
     // Permission mode → --approval-mode (always set; "default" is Gemini's
     // own default, so this is behavior-preserving for supervised spawns).
-    args.push(
-      "--approval-mode",
-      effectivePermission("gemini-cli", options).values["approval-mode"],
-    );
+    args.push("--approval-mode", options.permission.values["approval-mode"]);
 
     // Filter MCP servers to only autonomOS (if injected)
     if (options.injectChannelServer) {

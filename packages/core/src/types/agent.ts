@@ -64,13 +64,6 @@ export interface Agent {
    *  (ADR-115) — what spawns use. Filled on load for records that predate it. */
   permission?: RuntimePermission;
 
-  /** LEGACY projection of `permission` into the shared ask|auto|plan|bypass
-   *  vocabulary (`legacyModeFor`), kept for readers that haven't moved to
-   *  `permission`. ABSENT when no legacy mode runs exactly this setting (e.g.
-   *  Claude Code `auto`): absent is honest, a nearest guess was a lie that
-   *  callers echoed back. Never drives a spawn of an existing record. */
-  permissionMode?: PermissionMode;
-
   /** Where `permission` came from when it was last decided (ADR-168,
    *  `resolvePermission`). A body-less resume keeps it: the record's own
    *  provenance survives restarts. Absent on records written before it. */

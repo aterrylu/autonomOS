@@ -38,7 +38,6 @@ import {
   buildBaseEnv,
   buildSystemPrompt,
   commonBinaryCandidates,
-  effectivePermission,
   resolveBinaryFromCandidates,
 } from "./shared.js";
 
@@ -102,7 +101,7 @@ const RESUME_LOCKED_AXES = [
 function codexValues(
   options: ResolvedSpawnOptions,
 ): Readonly<Record<string, string>> {
-  return effectivePermission("codex", options).values;
+  return options.permission.values;
 }
 
 /**

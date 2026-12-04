@@ -1,9 +1,10 @@
-import type {
-  Agent,
-  AgentStatusMap,
-  PermissionMode,
-  ProjectInfo,
-  RuntimePermission,
+import {
+  type Agent,
+  type AgentStatusMap,
+  legacyModeOf,
+  type PermissionMode,
+  type ProjectInfo,
+  type RuntimePermission,
 } from "@autonomos/core";
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
@@ -472,7 +473,7 @@ function agentToSession(agent: Agent, managerName?: string): SessionInfo {
     // The mode the server actually resolved — which is not necessarily the one
     // requested (a template can supply it, and an invalid request value falls
     // back). Carry the server's answer, never the local default that was sent.
-    permissionMode: agent.permissionMode,
+    permissionMode: legacyModeOf(agent),
     permission: agent.permission,
     createdAt: agent.createdAt,
     lastActivityAt: agent.lastActivityAt,

@@ -62,7 +62,10 @@ function agent(partial: Partial<Agent> & { id: string }): Agent {
     name: partial.id,
     managerId: null,
     workingDirectory: "/tmp",
-    permissionMode: "ask",
+    permission: {
+      runtime: "claude-code",
+      values: { "permission-mode": "manual" },
+    },
     status: "running",
     provider: "claude-code",
     providerSessionId: partial.id,

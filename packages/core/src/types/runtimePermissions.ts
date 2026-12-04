@@ -534,6 +534,17 @@ export function normalizeStoredPermission(
 
 // ── How permissive a value is ───────────────────────────────────────────────
 
+/**
+ * The legacy shared-vocabulary mode an API reader is shown for an agent
+ * (ADR-168): DERIVED from its canonical `permission` at the boundary, never
+ * stored. Echo-safe (ADR-167): absent when no legacy mode spawns exactly it.
+ */
+export function legacyModeOf(a: {
+  permission?: RuntimePermission;
+}): "ask" | "auto" | "plan" | "bypass" | undefined {
+  return a.permission ? legacyModeFor(a.permission) : undefined;
+}
+
 /** A value under which the agent never asks before acting (the old "bypass"). */
 export function neverAsks(p: RuntimePermission): boolean {
   return nearestLegacyMode(p) === "bypass";

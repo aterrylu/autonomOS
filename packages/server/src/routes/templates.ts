@@ -5,11 +5,11 @@
  * Extracted from the legacy routes/hierarchy.ts on the unified-Agent refactor.
  */
 
-import { isPermissionMode } from "@autonomos/core";
 import { Hono } from "hono";
 import { parseTemplatePermissions } from "../agents/permissionInput.js";
 import {
   DEPRECATED_CAPABILITIES_NOTE,
+  DEPRECATED_TEMPLATE_PERMISSION_MODE_NOTE,
   deleteTemplate,
   getTemplate,
   listTemplates,
@@ -37,21 +37,16 @@ templateRouter.post("/", async (c) => {
   // defect class ADR-058 removed from the tool layer.
   const warnings: string[] = [];
 
-  // Undefined when absent OR invalid: such a template uses the operator's
-  // per-runtime default (ADR-115). The canonical `permissions` below 400s
-  // instead — nobody holds an old spelling of it.
-  const permissionMode = isPermissionMode(body.permissionMode)
-    ? body.permissionMode
-    : undefined;
+  // The canonical `permissions` 400s on a bad value — nobody holds an old
+  // spelling of it. A legacy `permissionMode` no longer applies to templates
+  // (ADR-168, Q1): never stored, always reported.
   const permissions = parseTemplatePermissions(body.permissions);
   if (!permissions.ok) return c.json({ error: permissions.error }, 400);
-  if (
-    body.permissionMode !== undefined &&
-    !isPermissionMode(body.permissionMode)
-  ) {
-    const note = `Invalid permissionMode ${JSON.stringify(body.permissionMode)} ignored — agents from this template use the operator's default.`;
-    warnings.push(note);
-    console.warn(`[api/templates] ${note}`);
+  if (body.permissionMode !== undefined) {
+    warnings.push(DEPRECATED_TEMPLATE_PERMISSION_MODE_NOTE);
+    console.warn(
+      `[api/templates] not saving deprecated permissionMode on "${name}"`,
+    );
   }
 
   // Agents spawned before ADR-058 still hold the OLD create_template schema in
@@ -70,7 +65,6 @@ templateRouter.post("/", async (c) => {
       role,
       description,
       systemPrompt,
-      permissionMode,
       permissions: permissions.permissions,
       model: body.model,
     });

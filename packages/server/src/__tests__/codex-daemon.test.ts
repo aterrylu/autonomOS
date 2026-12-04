@@ -5,8 +5,10 @@ import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
 import {
   completePermission,
+  defaultRuntimePermission,
   PERMISSION_MODES,
   type PermissionMode,
+  permissionFromLegacyMode,
   type ResolvedSpawnOptions,
 } from "@autonomos/core";
 import {
@@ -35,6 +37,7 @@ function baseOptions(
   overrides: Partial<ResolvedSpawnOptions> = {},
 ): ResolvedSpawnOptions {
   return {
+    permission: defaultRuntimePermission("codex"),
     workingDirectory: "/work",
     cwd: "/work",
     sessionId: "11111111-1111-4111-8111-111111111111",
@@ -132,7 +135,7 @@ describe("codex daemon topology", () => {
           baseOptions({
             sidecarEndpoint: ENDPOINT,
             injectChannelServer: true,
-            permissionMode,
+            permission: permissionFromLegacyMode("codex", permissionMode),
           }),
         );
         assert.ok(spec);
@@ -153,7 +156,7 @@ describe("codex daemon topology", () => {
         baseOptions({
           sidecarEndpoint: ENDPOINT,
           injectChannelServer: false,
-          permissionMode: "ask",
+          permission: permissionFromLegacyMode("codex", "ask"),
         }),
       );
       assert.ok(spec);
@@ -163,7 +166,10 @@ describe("codex daemon topology", () => {
     it("ALWAYS disables the OS sandbox on the daemon (no bubblewrap), all modes", () => {
       for (const permissionMode of PERMISSION_MODES) {
         const spec = codexProvider.buildSidecar?.(
-          baseOptions({ sidecarEndpoint: ENDPOINT, permissionMode }),
+          baseOptions({
+            sidecarEndpoint: ENDPOINT,
+            permission: permissionFromLegacyMode("codex", permissionMode),
+          }),
         );
         assert.ok(spec);
         assert.match(spec.args.join(" "), /sandbox_mode="danger-full-access"/);
@@ -184,7 +190,10 @@ describe("codex daemon topology", () => {
         const spec = codexProvider.buildSidecar?.(
           baseOptions({
             sidecarEndpoint: ENDPOINT,
-            permissionMode: permissionMode as PermissionMode,
+            permission: permissionFromLegacyMode(
+              "codex",
+              permissionMode as PermissionMode,
+            ),
           }),
         );
         assert.match(
@@ -245,7 +254,10 @@ describe("codex daemon topology", () => {
       try {
         for (const mode of ["ask", "auto", "plan", "bypass"] as const) {
           codexProvider.buildSidecar?.(
-            baseOptions({ sidecarEndpoint: ENDPOINT, permissionMode: mode }),
+            baseOptions({
+              sidecarEndpoint: ENDPOINT,
+              permission: permissionFromLegacyMode("codex", mode),
+            }),
           );
         }
       } finally {
@@ -258,7 +270,10 @@ describe("codex daemon topology", () => {
   describe("buildArgs", () => {
     it("autonomous TUI bypasses approvals AND sandbox (the CC --dangerously-skip-permissions equivalent)", () => {
       const args = codexProvider.buildArgs(
-        baseOptions({ sidecarEndpoint: ENDPOINT, permissionMode: "bypass" }),
+        baseOptions({
+          sidecarEndpoint: ENDPOINT,
+          permission: permissionFromLegacyMode("codex", "bypass"),
+        }),
       );
       assert.deepEqual(args, [
         "--remote",
@@ -273,7 +288,10 @@ describe("codex daemon topology", () => {
 
     it("the default (today's ask) drops the sandbox but keeps approval prompts, reviewer explicit", () => {
       const args = codexProvider.buildArgs(
-        baseOptions({ sidecarEndpoint: ENDPOINT, permissionMode: "ask" }),
+        baseOptions({
+          sidecarEndpoint: ENDPOINT,
+          permission: permissionFromLegacyMode("codex", "ask"),
+        }),
       );
       assert.deepEqual(args, [
         "--remote",
@@ -294,7 +312,10 @@ describe("codex daemon topology", () => {
 
     it("legacy auto runs exactly what it always ran: ask's on-request, sandbox off", () => {
       const args = codexProvider.buildArgs(
-        baseOptions({ sidecarEndpoint: ENDPOINT, permissionMode: "auto" }),
+        baseOptions({
+          sidecarEndpoint: ENDPOINT,
+          permission: permissionFromLegacyMode("codex", "auto"),
+        }),
       );
       assert.deepEqual(args, [
         "--remote",
@@ -316,7 +337,7 @@ describe("codex daemon topology", () => {
       const args = codexProvider.buildArgs(
         baseOptions({
           sidecarEndpoint: ENDPOINT,
-          permissionMode: "bypass",
+          permission: permissionFromLegacyMode("codex", "bypass"),
           providerThreadId: "thread-abc-123",
         }),
       );
@@ -342,13 +363,16 @@ describe("codex daemon topology", () => {
       // Codex 0.159 defaults to the alternate screen, where xterm turns the
       // wheel into ↑/↓ (prompt history) and the transcript can't be scrolled.
       for (const opts of [
-        baseOptions({ sidecarEndpoint: ENDPOINT, permissionMode: "ask" }),
         baseOptions({
           sidecarEndpoint: ENDPOINT,
-          permissionMode: "bypass",
+          permission: permissionFromLegacyMode("codex", "ask"),
+        }),
+        baseOptions({
+          sidecarEndpoint: ENDPOINT,
+          permission: permissionFromLegacyMode("codex", "bypass"),
           providerThreadId: "thread-abc-123",
         }),
-        baseOptions({ permissionMode: "ask" }),
+        baseOptions({ permission: permissionFromLegacyMode("codex", "ask") }),
       ]) {
         const args = codexProvider.buildArgs(opts);
         const i = args.indexOf('tui.alternate_screen="never"');
@@ -365,7 +389,7 @@ describe("codex daemon topology", () => {
         const args = codexProvider.buildArgs(
           baseOptions({
             sidecarEndpoint: ENDPOINT,
-            permissionMode: mode,
+            permission: permissionFromLegacyMode("codex", mode),
             providerThreadId: "thread-xyz",
           }),
         );
@@ -383,19 +407,28 @@ describe("codex daemon topology", () => {
 
     it("a FRESH spawn still sets the thread's permissions (overrides stay on create)", () => {
       const ask = codexProvider.buildArgs(
-        baseOptions({ sidecarEndpoint: ENDPOINT, permissionMode: "ask" }),
+        baseOptions({
+          sidecarEndpoint: ENDPOINT,
+          permission: permissionFromLegacyMode("codex", "ask"),
+        }),
       );
       assert.ok(ask.includes("-s") && ask.includes("danger-full-access"));
       assert.ok(ask.includes('approval_policy="on-request"'));
       const bypass = codexProvider.buildArgs(
-        baseOptions({ sidecarEndpoint: ENDPOINT, permissionMode: "bypass" }),
+        baseOptions({
+          sidecarEndpoint: ENDPOINT,
+          permission: permissionFromLegacyMode("codex", "bypass"),
+        }),
       );
       assert.ok(bypass.includes("--dangerously-bypass-approvals-and-sandbox"));
     });
 
     it("does NOT use the resume form on a first spawn (no threadId yet)", () => {
       const args = codexProvider.buildArgs(
-        baseOptions({ sidecarEndpoint: ENDPOINT, permissionMode: "bypass" }),
+        baseOptions({
+          sidecarEndpoint: ENDPOINT,
+          permission: permissionFromLegacyMode("codex", "bypass"),
+        }),
       );
       assert.ok(!args.includes("resume"));
       assert.equal(args[0], "--remote");
@@ -405,7 +438,7 @@ describe("codex daemon topology", () => {
       const args = codexProvider.buildArgs(
         baseOptions({
           sidecarEndpoint: ENDPOINT,
-          permissionMode: "bypass",
+          permission: permissionFromLegacyMode("codex", "bypass"),
           prompt: "do the thing",
         }),
       );

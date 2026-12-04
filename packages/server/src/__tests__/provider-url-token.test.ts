@@ -3,7 +3,10 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
-import type { ResolvedSpawnOptions } from "@autonomos/core";
+import {
+  defaultRuntimePermission,
+  type ResolvedSpawnOptions,
+} from "@autonomos/core";
 import {
   _resetConfigDirForTesting,
   _setConfigDirForTesting,
@@ -36,6 +39,7 @@ function baseOptions(
   overrides: Partial<ResolvedSpawnOptions> = {},
 ): ResolvedSpawnOptions {
   return {
+    permission: defaultRuntimePermission("claude-code"),
     workingDirectory: "/tmp",
     cwd: "/tmp",
     sessionId: "11111111-1111-4111-8111-111111111111",
@@ -151,7 +155,9 @@ describe("Built-in mode URL + token forwarding", () => {
     }
 
     it("points the gateway at the control socket and the REST base at the public port", () => {
-      const args = codexProvider.buildArgs(baseOptions());
+      const args = codexProvider.buildArgs(
+        baseOptions({ permission: defaultRuntimePermission("codex") }),
+      );
       const url = readCfgValue(
         args,
         "mcp_servers.autonomos.env.AUTONOMOS_SERVER_URL",
@@ -165,7 +171,9 @@ describe("Built-in mode URL + token forwarding", () => {
     });
 
     it("never forwards the operator token as a `-c` flag (audit V3)", () => {
-      const args = codexProvider.buildArgs(baseOptions());
+      const args = codexProvider.buildArgs(
+        baseOptions({ permission: defaultRuntimePermission("codex") }),
+      );
       assert.equal(
         readCfgValue(args, "mcp_servers.autonomos.env.AUTONOMOS_TOKEN"),
         null,
@@ -176,7 +184,9 @@ describe("Built-in mode URL + token forwarding", () => {
       // Codex writes argv to world-readable /proc/<pid>/cmdline, so the token
       // must never be a `-c` flag; the channel server reads it from the 0600
       // file at CONFIG_DIR/agent-tokens/<sessionId> instead (ADR-055 follow-up).
-      const args = codexProvider.buildArgs(baseOptions());
+      const args = codexProvider.buildArgs(
+        baseOptions({ permission: defaultRuntimePermission("codex") }),
+      );
       assert.equal(
         readCfgValue(args, "mcp_servers.autonomos.env.AUTONOMOS_CONFIG_DIR"),
         tmpDir,

@@ -116,7 +116,7 @@ function invalidPins(
 }
 
 /** A template saved with `pins` — every other field kept, the legacy
- *  shared-vocabulary mode dropped (`templatePins` already made it explicit),
+ *  shared-vocabulary mode dropped (it no longer applies, ADR-168 Q1),
  *  and invalid pins kept unless listed in `drop`. */
 function withPins(
   template: AgentTemplate,

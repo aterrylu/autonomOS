@@ -59,9 +59,16 @@ const { createAgentRequestBody } = await import(
   "../channel-server/createAgentBody.js"
 );
 const { saveTemplate } = await import("../templates.js");
+const { getNotifications } = await import("../routes/hooks.js");
 const { updateSettings } = await import("../settings.js");
-const { buildAgent, insertAgent, getAgent, markExited, _resetCacheForTesting } =
-  await import("../agents/store.js");
+const {
+  buildAgent,
+  insertAgent,
+  getAgent,
+  markExited,
+  patchAgent,
+  _resetCacheForTesting,
+} = await import("../agents/store.js");
 const { PERMISSION_SOURCES, RUNTIME_PERMISSIONS, completePermission } =
   await import("@autonomos/core");
 
@@ -83,12 +90,14 @@ const fake: AgentProvider = {
 // ── One distinct Claude Code value per source ────────────────────────────────
 
 const OPERATOR_DEFAULT = "auto";
+/** Sources a spawn can still produce. `template-legacy` is HISTORICAL (Q1,
+ *  ADR-168): no spawn produces it, but records that hold it must load. */
+type FreshSource = Exclude<PermissionSource, "record" | "template-legacy">;
 /** What each fresh-spawn source must RUN. All different, so a swap shows. */
-const EXPECT: Record<Exclude<PermissionSource, "record">, string> = {
+const EXPECT: Record<FreshSource, string> = {
   "built-in": "manual", // Claude Code's own default (DEFAULT_RUNTIME_VALUES)
   "operator-default": OPERATOR_DEFAULT,
   template: "plan", // tmpl-canon's canonical pin
-  "template-legacy": "bypassPermissions", // tmpl-legacy's permissionMode "bypass"
   explicit: "dontAsk", // permission: "dontAsk"
   "explicit-legacy": "acceptEdits", // permissionMode: "auto" (what it always ran)
 };
@@ -100,11 +109,10 @@ interface Req {
   permission?: string;
   permissionMode?: string;
 }
-const REQUEST: Record<Exclude<PermissionSource, "record">, Req> = {
+const REQUEST: Record<FreshSource, Req> = {
   "built-in": {},
   "operator-default": {},
   template: { template: "tmpl-canon" },
-  "template-legacy": { template: "tmpl-legacy" },
   explicit: { permission: "dontAsk", template: "tmpl-canon" },
   "explicit-legacy": { permissionMode: "auto", template: "tmpl-canon" },
 };
@@ -271,6 +279,13 @@ before(async () => {
     systemPrompt: "x",
     permissionMode: "bypass",
   } as never);
+  saveTemplate("tmpl-both", {
+    role: "both",
+    description: "legacy mode AND a canonical pin",
+    systemPrompt: "x",
+    permissionMode: "bypass",
+    permissions: { "claude-code": { "permission-mode": "plan" } },
+  } as never);
   const server = _createMcpServerForTesting();
   const [ct, st] = InMemoryTransport.createLinkedPair();
   await server.connect(st);
@@ -305,9 +320,9 @@ after(async () => {
 const FRESH_SOURCES = Object.keys(EXPECT) as Array<keyof typeof EXPECT>;
 
 describe("the matrix is complete (guards against a vacuous loop)", () => {
-  it("every source but `record` has a fresh-spawn case, `record` has resume cases", () => {
+  it("every live source has a fresh-spawn case; `record` and the historical `template-legacy` have recorded-source cases", () => {
     assert.deepEqual(
-      [...FRESH_SOURCES, "record"].sort(),
+      [...FRESH_SOURCES, "record", "template-legacy"].sort(),
       [...PERMISSION_SOURCES].sort(),
     );
   });
@@ -353,6 +368,43 @@ for (const [surface, run] of Object.entries(SURFACES)) {
         assertOutcome(`${surface} adopt`, EXPECT[source], source, source);
       });
     }
+  });
+
+  describe(`${surface}: Q1 — a template's legacy permissionMode no longer decides`, () => {
+    for (const operatorDefault of [true, false]) {
+      const want = operatorDefault ? OPERATOR_DEFAULT : "manual";
+      const source = operatorDefault ? "operator-default" : "built-in";
+      it(`template permissionMode "bypass" → ${want} (${source}), and the spawn says why`, async () => {
+        setOperatorDefault(operatorDefault);
+        await run({ template: "tmpl-legacy" });
+        assertOutcome(`${surface} legacy template`, want, source, source);
+        const id = seen.at(-1)?.sessionId as string;
+        const said = getNotifications(id).map((n) => n.message ?? "");
+        assert.ok(
+          said.some(
+            (m) =>
+              m.includes('template "tmpl-legacy"') &&
+              m.includes('deprecated permissionMode "bypass"'),
+          ),
+          `${surface}: the spawn tells the operator the legacy mode was ignored: ${JSON.stringify(said)}`,
+        );
+      });
+    }
+    it("a template that ALSO has a canonical pin uses the pin, with no notice", async () => {
+      await run({ template: "tmpl-both" });
+      assertOutcome(
+        `${surface} pinned template`,
+        "plan",
+        "template",
+        "template",
+      );
+      const id = seen.at(-1)?.sessionId as string;
+      assert.ok(
+        !getNotifications(id).some((m) =>
+          (m.message ?? "").includes("deprecated permissionMode"),
+        ),
+      );
+    });
   });
 
   describe(`${surface}: resume an existing record`, () => {
@@ -420,4 +472,37 @@ describe("record-driven respawns: the record stands, whatever the defaults say",
       assertOutcome("resume sweep", value, "record", source);
     });
   }
+});
+
+describe("a resumed conversation that runs something else corrects the record — and its source", () => {
+  it("the corrected record names NO source (never 'from your default' for a value no default said)", async () => {
+    const id = randomUUID() as UUID;
+    ids.push(id);
+    insertAgent(
+      buildAgent({
+        id,
+        name: `pm-thread-${id.slice(0, 4)}`,
+        workingDirectory: cwd,
+        provider: "claude-code",
+        providerSessionId: id,
+        permission: completePermission("claude-code", {
+          "permission-mode": "acceptEdits",
+        }),
+        permissionSource: "operator-default",
+        status: "running",
+      }),
+    );
+    patchAgent(id, { providerThreadId: "thread-1" });
+    markExited(id, "user_killed");
+    // The conversation itself reports what it runs (Codex's resumed-thread
+    // read-back); here it disagrees with the record.
+    _setProviderForTesting("claude-code", {
+      ...fake,
+      resumedThreadPermission: () =>
+        completePermission("claude-code", { "permission-mode": "dontAsk" }),
+    });
+    const res = await agentsRouter.request(`/${id}/attach`, { method: "POST" });
+    assert.equal(res.status, 200, await res.clone().text());
+    assertOutcome("corrected resume", "dontAsk", "record", undefined);
+  });
 });

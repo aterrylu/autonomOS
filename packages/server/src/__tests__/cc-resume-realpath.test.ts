@@ -10,7 +10,10 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
-import type { ResolvedSpawnOptions } from "@autonomos/core";
+import {
+  defaultRuntimePermission,
+  type ResolvedSpawnOptions,
+} from "@autonomos/core";
 import { exitOutputTail } from "../agents/runtime.js";
 import {
   claudeCodeProvider,
@@ -41,6 +44,7 @@ let linkDir: string;
 
 function opts(cwd: string): ResolvedSpawnOptions {
   return {
+    permission: defaultRuntimePermission("claude-code"),
     workingDirectory: cwd,
     cwd,
     sessionId: "agent-id",

@@ -3,7 +3,10 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
-import type { ResolvedSpawnOptions } from "@autonomos/core";
+import {
+  defaultRuntimePermission,
+  type ResolvedSpawnOptions,
+} from "@autonomos/core";
 import {
   _resetConfigDirForTesting,
   _setConfigDirForTesting,
@@ -37,8 +40,13 @@ const CANARY = "operator-canary-7f3a9c1e5b2d4086";
 
 let tmpDir: string;
 
+function codexOptions(): ResolvedSpawnOptions {
+  return { ...options(), permission: defaultRuntimePermission("codex") };
+}
+
 function options(): ResolvedSpawnOptions {
   return {
+    permission: defaultRuntimePermission("claude-code"),
     workingDirectory: "/tmp",
     cwd: "/tmp",
     sessionId: "11111111-1111-4111-8111-111111111111",
@@ -90,8 +98,8 @@ describe("agents never receive the operator token (audit V3)", () => {
   });
 
   it("Codex TUI argv and daemon argv do not contain it", () => {
-    const tui = codexProvider.buildArgs(options());
-    const daemon = codexProvider.buildSidecar?.(options());
+    const tui = codexProvider.buildArgs(codexOptions());
+    const daemon = codexProvider.buildSidecar?.(codexOptions());
     assert.ok(daemon, "precondition: codex builds a daemon sidecar");
     const daemonArgs = JSON.stringify(daemon);
     assert.ok(

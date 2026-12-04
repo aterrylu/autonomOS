@@ -11,6 +11,7 @@ import {
   type ExitReason,
   hierarchyOf,
   isExitReason,
+  legacyModeOf,
   permissionModeFromStored,
   toAgentTreeNode,
   type UUID,
@@ -122,7 +123,7 @@ agentsRouter.get("/:id/self", (c) => {
     managerStatus: manager?.status ?? null,
     project: me.project ?? null,
     directReports: h.liveReports.length,
-    permissionMode: me.permissionMode,
+    permissionMode: legacyModeOf(me),
     status: me.status,
   });
 });
@@ -460,7 +461,7 @@ agentsRouter.post("/", async (c) => {
       // Ranked BELOW the record on a resume — see SpawnParams. Naming a
       // template while resuming must not re-level an existing agent.
       templatePermissions: tmpl?.permissions,
-      templatePermissionMode: tmpl?.permissionMode,
+      templateLegacyMode: tmpl?.permissionMode,
       appendSystemPrompt: systemPrompt,
       template: templateName,
       managerId,

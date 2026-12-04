@@ -6,7 +6,11 @@
 // Never mounted in production (env-gated), and writes only to the isolated
 // AUTONOMOS_CONFIG_DIR the harness sets.
 
-import type { Provider, UUID } from "@autonomos/core";
+import {
+  defaultRuntimePermission,
+  type Provider,
+  type UUID,
+} from "@autonomos/core";
 import { Hono } from "hono";
 import { writeAgentTokenFile } from "../agentCredentials.js";
 import {
@@ -83,7 +87,7 @@ perfRouter.post("/session", async (c) => {
       typeof body.workingDirectory === "string" && body.workingDirectory
         ? body.workingDirectory
         : "/tmp",
-    permissionMode: "ask",
+    permission: defaultRuntimePermission(provider as Provider),
     status: "running",
     provider: provider as Provider,
     providerSessionId: id,

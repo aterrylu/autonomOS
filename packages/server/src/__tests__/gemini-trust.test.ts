@@ -16,7 +16,10 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
-import type { ResolvedSpawnOptions } from "@autonomos/core";
+import {
+  permissionFromLegacyMode,
+  type ResolvedSpawnOptions,
+} from "@autonomos/core";
 
 // UNCONDITIONAL: workers inherit AUTONOMOS_CONFIG_DIR=<real dir> (#350).
 process.env.AUTONOMOS_CONFIG_DIR = `/tmp/aos-gemini-trust-${randomUUID()}`;
@@ -103,7 +106,7 @@ describe("GEMINI_CLI_TRUST_WORKSPACE follows the Auto-Trust setting", () => {
   const args = () =>
     geminiCliProvider.buildArgs({
       cwd: "/tmp",
-      permissionMode: "bypass",
+      permission: permissionFromLegacyMode("gemini-cli", "bypass"),
       sessionId: randomUUID(),
     } as unknown as ResolvedSpawnOptions);
 

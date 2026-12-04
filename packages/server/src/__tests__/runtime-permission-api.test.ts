@@ -11,6 +11,7 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, beforeEach, describe, it } from "node:test";
+import { legacyModeOf } from "@autonomos/core";
 import { Hono } from "hono";
 
 const TEST_DIR = join(tmpdir(), `aos-rp-api-${randomUUID()}`);
@@ -271,7 +272,7 @@ describe("load-time migration of legacy agent records (keeps exact behavior)", (
     assert.equal(a?.permission?.values.approval_policy, "on-request");
     assert.equal(a?.permission?.values.sandbox_mode, "danger-full-access");
     assert.equal(a?.permissionMigratedFrom, "auto");
-    assert.equal(a?.permissionMode, "ask", "the legacy projection follows");
+    assert.equal(legacyModeOf(a ?? {}), "ask", "the legacy projection follows");
   });
 
   it("a stored permission from another runtime is rebuilt from the legacy mode", () => {
@@ -297,7 +298,11 @@ describe("load-time migration of legacy agent records (keeps exact behavior)", (
     });
     const a = load(id);
     assert.ok(a, "the record must load");
-    assert.equal(a.permissionMode, "bypass", "never relabeled");
+    assert.equal(
+      (a as unknown as Record<string, unknown>).permissionMode,
+      "bypass",
+      "a runtime with no table keeps its record exactly as stored",
+    );
     assert.deepEqual(
       a.permission,
       { runtime: "some-removed-cli", values: { x: "y" } },

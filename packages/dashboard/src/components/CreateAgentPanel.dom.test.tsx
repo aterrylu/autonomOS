@@ -21,7 +21,11 @@ const dispatcherTemplate: AgentTemplate = {
   role: "Dispatcher",
   description: "Routes work to the right agents",
   systemPrompt: "You are the dispatcher.",
-  permissionMode: "bypass",
+  permissions: {
+    "claude-code": { "permission-mode": "bypassPermissions" },
+    codex: { approval_policy: "never", sandbox_mode: "danger-full-access" },
+    "gemini-cli": { "approval-mode": "yolo" },
+  },
 };
 
 const workerTemplate: AgentTemplate = {
@@ -175,7 +179,7 @@ describe("CreateAgentPanel", () => {
 
   it("shows what the agent will run as, and where it comes from — amber when it never asks", async () => {
     render(<CreateAgentPanel />);
-    // The dispatcher here pins the legacy `bypass`, which is what it ran.
+    // The dispatcher here pins bypassPermissions for Claude Code.
     const picker = await screen.findByTestId("permission-picker");
     await waitFor(() =>
       expect(

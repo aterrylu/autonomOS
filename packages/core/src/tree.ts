@@ -10,6 +10,7 @@
 
 import type { Agent } from "./types/agent";
 import type { AgentTreeNode } from "./types/api";
+import { legacyModeOf } from "./types/runtimePermissions";
 
 /**
  * "Live" = a running agent. The ONE definition every hierarchy view uses (the
@@ -96,7 +97,7 @@ export function toAgentTreeNode(a: Agent): Omit<AgentTreeNode, "children"> {
     project: a.project,
     status: a.status,
     provider: a.provider,
-    permissionMode: a.permissionMode,
+    permissionMode: legacyModeOf(a),
     permission: a.permission,
   };
 }

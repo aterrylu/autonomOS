@@ -30,7 +30,6 @@ import {
   buildBaseEnv,
   buildSystemPrompt,
   commonBinaryCandidates,
-  effectivePermission,
   HOOK_CMD,
   RESERVED_ENV_KEYS,
   resolveBinaryFromCandidates,
@@ -241,7 +240,7 @@ export const claudeCodeProvider: AgentProvider = {
 
   buildArgs(options: ResolvedSpawnOptions): string[] {
     const args: string[] = [];
-    const permission = effectivePermission("claude-code", options);
+    const permission = options.permission;
 
     args.push(
       ...claudePermissionArgs(
