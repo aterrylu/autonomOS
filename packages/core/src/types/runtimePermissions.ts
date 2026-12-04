@@ -363,11 +363,33 @@ export function legacyModeWasClamped(
 }
 
 /**
- * The closest shared-vocabulary mode for a native setting — ONLY for readers
- * that haven't moved to `permission` yet (the dashboard until the redesign's
- * UI PR). Lossy by nature; never used to spawn.
+ * The shared-vocabulary mode that runs EXACTLY this native setting, or
+ * `undefined` when none does (Claude Code `auto`/`dontAsk`, a non-default Codex
+ * sandbox, ...). This is what every record, API response and MCP result carries
+ * as the legacy `permissionMode`.
+ *
+ * Echo-safe by construction: `permissionFromLegacyMode(runtime, legacyModeFor(p))`
+ * is `p` whenever the result is defined, so a reader that sends the value back
+ * (an old dashboard's Resume, an LLM parent relaying what `create_agent`
+ * returned) can never change the agent. It used to be the NEAREST mode, and
+ * Claude Code `auto` projected to `ask`: every auto agent was reported as
+ * `ask`, and `/attach` echoed that back, resuming it as manual.
  */
 export function legacyModeFor(
+  p: RuntimePermission,
+): "ask" | "auto" | "plan" | "bypass" | undefined {
+  const near = nearestLegacyMode(p);
+  return samePermission(permissionFromLegacyMode(p.runtime, near), p)
+    ? near
+    : undefined;
+}
+
+/**
+ * The CLOSEST shared-vocabulary mode, lossy by nature (Claude Code `auto` →
+ * `ask`). Only for classifying how permissive a value is (`neverAsks`); never
+ * report it or send it anywhere (see `legacyModeFor`).
+ */
+function nearestLegacyMode(
   p: RuntimePermission,
 ): "ask" | "auto" | "plan" | "bypass" {
   const v = p.values;
@@ -514,7 +536,7 @@ export function normalizeStoredPermission(
 
 /** A value under which the agent never asks before acting (the old "bypass"). */
 export function neverAsks(p: RuntimePermission): boolean {
-  return legacyModeFor(p) === "bypass";
+  return nearestLegacyMode(p) === "bypass";
 }
 
 /**

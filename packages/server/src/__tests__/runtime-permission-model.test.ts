@@ -102,6 +102,63 @@ describe("migration from the shared vocabulary keeps effective behavior", () => 
   });
 });
 
+describe("legacyModeFor is echo-safe — reporting it can never re-level an agent", () => {
+  /** Every combination of every axis value in a runtime's own table. */
+  function everySetting(r: Provider) {
+    let combos: Array<Record<string, string>> = [{}];
+    for (const axis of RUNTIME_PERMISSIONS[r].axes)
+      combos = combos.flatMap((c) =>
+        axis.values.map((v) => ({ ...c, [axis.key]: v.value })),
+      );
+    return combos.map((v) => completePermission(r, v));
+  }
+
+  it("is absent, or names a mode that spawns EXACTLY this setting", () => {
+    let checked = 0;
+    for (const r of RUNTIMES) {
+      for (const p of everySetting(r)) {
+        checked++;
+        const legacy = legacyModeFor(p);
+        if (legacy === undefined) continue;
+        assert.deepEqual(
+          permissionFromLegacyMode(r, legacy),
+          p,
+          `${r} ${formatPermission(p)} reports "${legacy}", which spawns something else`,
+        );
+      }
+    }
+    assert.ok(checked > 20, `walked every runtime's table (${checked})`);
+  });
+
+  it("Claude Code auto and dontAsk have NO legacy mode (they used to say ask)", () => {
+    for (const v of ["auto", "dontAsk"])
+      assert.equal(
+        legacyModeFor(
+          completePermission("claude-code", { "permission-mode": v }),
+        ),
+        undefined,
+        v,
+      );
+  });
+
+  it("neverAsks still classifies by the NEAREST mode", () => {
+    assert.equal(
+      neverAsks(
+        completePermission("claude-code", {
+          "permission-mode": "bypassPermissions",
+        }),
+      ),
+      true,
+    );
+    assert.equal(
+      neverAsks(
+        completePermission("claude-code", { "permission-mode": "auto" }),
+      ),
+      false,
+    );
+  });
+});
+
 describe("parseRuntimePermission — the API input", () => {
   it("single-axis runtimes take the bare canonical value", () => {
     const r = parseRuntimePermission("claude-code", "acceptEdits");

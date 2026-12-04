@@ -624,7 +624,12 @@ agentsRouter.post("/:id/attach", async (c) => {
       workingDirectory: agent.workingDirectory,
       resumeAgentId: agent.id,
       name: agent.name,
-      permissionMode: agent.permissionMode,
+      // NO permission here: a record-driven resume says nothing, so spawnAgent
+      // keeps the record's own setting. This used to forward the LEGACY
+      // projection, which spawnAgent must treat as an explicit request — and
+      // for a Claude Code `auto` agent that projection was `ask`, so Resume
+      // relaunched it as manual and rewrote its record (permission-default
+      // reliability ADR).
       template: agent.template,
       managerId: agent.managerId,
       project: agent.project,
