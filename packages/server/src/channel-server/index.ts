@@ -52,6 +52,7 @@ import {
   MAX_GATEWAY_FRAME_BYTES,
 } from "../gateway/deliveryTimings.js";
 import { ALL_TOOLS, MCP_INSTRUCTIONS, MCP_SERVER_INFO } from "../mcp/tools.js";
+import { formatAgentLine } from "./agentListLine.js";
 import {
   type ChannelCreateAgentArgs,
   createAgentRequestBody,
@@ -520,18 +521,7 @@ mcp.setRequestHandler(CallToolRequestSchema, async (req) => {
       // autonomy — only assume it. That gap is what turned one confused restart
       // into a loop: the restart had taken effect, but nothing could say so.
       // Omitted (rather than guessed) when an older server didn't send one.
-      const lines = agents.map((a) =>
-        [
-          `${a.name} (${a.uri}) — ${a.status}`,
-          // The runtime's own values (ADR-115); the legacy mode only from an
-          // older server that doesn't send them.
-          a.permission
-            ? ` — ${a.permission}`
-            : a.permissionMode
-              ? ` — ${a.permissionMode}`
-              : "",
-        ].join(""),
-      );
+      const lines = agents.map(formatAgentLine);
       return { content: [{ type: "text", text: lines.join("\n") }] };
     }
 

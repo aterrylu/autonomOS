@@ -3,6 +3,7 @@ import {
   type AgentStatusMap,
   legacyModeOf,
   type PermissionMode,
+  type PermissionSource,
   type ProjectInfo,
   type RuntimePermission,
 } from "@autonomos/core";
@@ -83,6 +84,8 @@ export interface SessionInfo {
   permissionMode?: PermissionMode;
   /** The same, in its runtime's own values (ADR-115) — what's shown. */
   permission?: RuntimePermission;
+  /** Which rule chose it (ADR-168); absent when unknown. */
+  permissionSource?: PermissionSource;
   createdAt: number;
   /** Last genuine activity (hook/turn-driven, survives restarts) — absent on
    *  records that predate the field. Preferred recency source. */
@@ -475,6 +478,7 @@ function agentToSession(agent: Agent, managerName?: string): SessionInfo {
     // back). Carry the server's answer, never the local default that was sent.
     permissionMode: legacyModeOf(agent),
     permission: agent.permission,
+    permissionSource: agent.permissionSource,
     createdAt: agent.createdAt,
     lastActivityAt: agent.lastActivityAt,
     updatedAt: agent.updatedAt,
@@ -488,6 +492,19 @@ function agentToSession(agent: Agent, managerName?: string): SessionInfo {
 
 /** Apply a `GET /api/agents` snapshot: session lists, order-key pruning,
  *  active-pane fallback, and dead-workspace reconciliation. */
+function samePermission(
+  a: RuntimePermission | undefined,
+  b: RuntimePermission | undefined,
+): boolean {
+  if (a === b) return true;
+  if (!a || !b || a.runtime !== b.runtime) return false;
+  const ka = Object.keys(a.values);
+  return (
+    ka.length === Object.keys(b.values).length &&
+    ka.every((k) => a.values[k] === b.values[k])
+  );
+}
+
 export function applyAgentsSnapshot(agents: Agent[]): void {
   const set = useStore.setState;
   const get = useStore.getState;
@@ -523,7 +540,11 @@ export function applyAgentsSnapshot(agents: Agent[]): void {
         // branch-only agent.updated patch, which this short-circuit would
         // otherwise discard (found empirically — the server emitted the
         // patch, the open page never updated).
-        s.gitBranch === sessions[i].gitBranch,
+        s.gitBranch === sessions[i].gitBranch &&
+        // …and for the permission and its source (ADR-168): a respawn can
+        // change either while the row's other fields hold still.
+        s.permissionSource === sessions[i].permissionSource &&
+        samePermission(s.permission, sessions[i].permission),
     );
   const prevExited = get().exitedSessions;
   const exitedUnchanged =

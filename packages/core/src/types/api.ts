@@ -13,6 +13,7 @@
  */
 
 import type { AgentStatus, Provider } from "./agent";
+import type { PermissionSource } from "./permissionResolution";
 import type { PermissionMode } from "./permissions";
 import type { ProviderCapabilities } from "./provider";
 import type {
@@ -102,6 +103,10 @@ export interface AgentTreeNode {
   /** The agent's permission in its runtime's own values (ADR-115) — what the
    *  Org Chart inspector shows. Absent from an older server. */
   permission?: RuntimePermission;
+  /** Which rule chose `permission` (ADR-168). Absent when unknown: an older
+   *  server, a record written before ADR-168, or a record corrected to what
+   *  its conversation actually runs. */
+  permissionSource?: PermissionSource;
   children: AgentTreeNode[];
 }
 

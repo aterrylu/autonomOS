@@ -3,6 +3,7 @@
  * and the server:autonomos MCP channel server.
  */
 
+import type { PermissionSource } from "./permissionResolution";
 import type { PermissionMode } from "./permissions";
 
 // ── Agent Messages ────────────────────────────────────────────────
@@ -54,6 +55,9 @@ export interface AgentInfo {
    *  e.g. `acceptEdits`, `approval_policy=never · sandbox_mode=…`, `yolo`.
    *  What list_agents shows; `permissionMode` is only the legacy projection. */
   permission?: string;
+  /** Which rule chose it (ADR-168): "operator-default", "template",
+   *  "explicit", … Absent when unknown. */
+  permissionSource?: PermissionSource;
 }
 
 // ── Gateway WebSocket Protocol ────────────────────────────────────

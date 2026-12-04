@@ -9,6 +9,7 @@
 import {
   type AgentTreeNode,
   type ExitReason,
+  formatPermission,
   hierarchyOf,
   isExitReason,
   legacyModeOf,
@@ -124,6 +125,8 @@ agentsRouter.get("/:id/self", (c) => {
     project: me.project ?? null,
     directReports: h.liveReports.length,
     permissionMode: legacyModeOf(me),
+    permission: me.permission ? formatPermission(me.permission) : null,
+    permissionSource: me.permissionSource ?? null,
     status: me.status,
   });
 });
