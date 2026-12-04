@@ -76,7 +76,13 @@ const {
   toAgentTreeNode,
 } = await import("@autonomos/core");
 const { getAgentList } = await import("../gateway/router.js");
-const { getAgentToken } = await import("../agentCredentials.js");
+const { listAgents: getAgentListAll } = await import("../agents/store.js");
+const { getAgentToken, mintAgentToken } = await import(
+  "../agentCredentials.js"
+);
+const { createAgentApi } = await import("../routes/agentApi.js");
+const { runAsAgent } = await import("../callerContext.js");
+const { SERVER_NOTICE_KEY } = await import("../routes/hooks.js");
 
 const cwd = mkdtempSync(join(tmpdir(), "aos-perm-matrix-"));
 let seen: ResolvedSpawnOptions[] = [];
@@ -564,6 +570,311 @@ describe("a resumed conversation that runs something else corrects the record �
   });
 });
 
+// ── ADR-169: an AGENT may not start anything wider than the operator default ──
+
+describe("ADR-169: agent-initiated permission is capped at the operator's default", () => {
+  // A REAL agent caller: the channel server's route, through the agent API
+  // (per-agent token → runAsAgent), exactly as run.ts mounts it.
+  const AGENT = "cccccccc-3333-4333-8333-cccccccccccc";
+  const agentApi = createAgentApi();
+  const asAgent = () => ({
+    "X-Agent-Session": AGENT,
+    "X-Agent-Token": mintAgentToken(AGENT),
+    "content-type": "application/json",
+  });
+  const agentCreate = (body: Record<string, unknown>) =>
+    agentApi.request("/agents", {
+      method: "POST",
+      headers: asAgent(),
+      body: JSON.stringify(
+        createAgentRequestBody(
+          { workingDirectory: cwd, provider: "claude-code", ...body },
+          undefined,
+        ),
+      ),
+    });
+  const mcpCreate = async (args: Record<string, unknown>) =>
+    (await mcp.callTool({
+      name: "create_agent",
+      arguments: { workingDirectory: cwd, provider: "claude-code", ...args },
+    })) as { isError?: boolean; content: Array<{ text: string }> };
+  const operatorCreate = (body: Record<string, unknown>) =>
+    agentsRouter.request("/", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        workingDirectory: cwd,
+        provider: "claude-code",
+        ...body,
+      }),
+    });
+  const bell = () =>
+    getNotifications(SERVER_NOTICE_KEY)
+      .map((n) => n.message ?? "")
+      .filter((m) => m.includes("more autonomy than your default"));
+  const recordIds = () => new Set(listedIds());
+  function listedIds(): string[] {
+    return (getAgentListAll() as Array<{ id: string }>).map((a) => a.id);
+  }
+
+  it("an agent asking for MORE than the default is refused, names why, writes nothing, and tells the operator", async () => {
+    const before = recordIds();
+    const bellBefore = bell().length;
+    const res = await agentCreate({ permission: "bypassPermissions" });
+    assert.equal(res.status, 403, await res.clone().text());
+    const body = (await res.json()) as { error: string };
+    assert.match(body.error, /bypassPermissions/);
+    assert.match(body.error, /wider than your default \(auto/);
+    assert.deepEqual(recordIds(), before, "no record is written");
+    assert.equal(bell().length, bellBefore + 1, "one bell notice");
+  });
+
+  it("the HTTP MCP is agent-initiated too (default-deny)", async () => {
+    const r = await mcpCreate({ permission: "bypassPermissions" });
+    assert.ok(r.isError, "refused");
+    assert.match(r.content[0].text, /wider than your default/);
+  });
+
+  it("equal or stricter is allowed for an agent", async () => {
+    for (const v of ["auto", "acceptEdits", "plan"]) {
+      const res = await agentCreate({ permission: v });
+      assert.equal(res.status, 201, `${v}: ${await res.clone().text()}`);
+      ids.push(((await res.json()) as { id: UUID }).id);
+    }
+  });
+
+  it("the operator (dashboard / REST) can still pick anything", async () => {
+    const res = await operatorCreate({ permission: "bypassPermissions" });
+    assert.equal(res.status, 201, await res.clone().text());
+    ids.push(((await res.json()) as { id: UUID }).id);
+  });
+
+  it("with no operator default, the ceiling is the built-in default", async () => {
+    setOperatorDefault(false);
+    const res = await agentCreate({ permission: "acceptEdits" });
+    assert.equal(res.status, 403, await res.clone().text());
+    assert.match(
+      ((await res.json()) as { error: string }).error,
+      /wider than the built-in default \(manual/,
+    );
+  });
+
+  it("a template pin counts as the agent's request (agents can write templates)", async () => {
+    saveTemplate("tmpl-wide", {
+      role: "wide",
+      description: "operator-pinned bypass",
+      systemPrompt: "x",
+      permissions: {
+        "claude-code": { "permission-mode": "bypassPermissions" },
+      },
+    } as never);
+    const res = await agentCreate({ template: "tmpl-wide" });
+    assert.equal(res.status, 403, await res.clone().text());
+    const op = await operatorCreate({ template: "tmpl-wide" });
+    assert.equal(op.status, 201, "the operator may use it");
+    ids.push(((await op.json()) as { id: UUID }).id);
+  });
+
+  it("an agent can't revive a WIDER record through create_agent's resume; the operator can", async () => {
+    const wide = seed("bypassPermissions", "explicit");
+    const res = await agentCreate({ resumeSessionId: wide });
+    assert.equal(res.status, 403, await res.clone().text());
+    assert.match(((await res.json()) as { error: string }).error, /resuming/);
+    assert.equal(getAgent(wide)?.status, "exited", "not revived");
+    const op = await agentsRouter.request(`/${wide}/attach`, {
+      method: "POST",
+    });
+    assert.equal(op.status, 200, await op.clone().text());
+  });
+
+  it("the FINAL value is capped too: a resumed conversation that runs wider than its record, or keeps a wider setting it can't change, is refused", async () => {
+    // (1) Correction: the record is within the ceiling, but the resumed
+    // conversation itself reports bypass. Without the second check the
+    // record would be "corrected" to bypass and the agent revived wider.
+    const corrected = seed("acceptEdits", "explicit");
+    patchAgent(corrected, { providerThreadId: "thread-wide" });
+    _setProviderForTesting("claude-code", {
+      ...fake,
+      resumedThreadPermission: () =>
+        completePermission("claude-code", {
+          "permission-mode": "bypassPermissions",
+        }),
+    });
+    try {
+      const res = await agentCreate({ resumeSessionId: corrected });
+      assert.equal(res.status, 403, await res.clone().text());
+      assert.equal(getAgent(corrected)?.status, "exited", "not revived");
+      assert.equal(
+        getAgent(corrected)?.permission?.values["permission-mode"],
+        "acceptEdits",
+        "record untouched",
+      );
+    } finally {
+      _setProviderForTesting("claude-code", fake);
+    }
+
+    // (2) Lock: the agent asks for something STRICTER on a bypass record,
+    // which passes the first check, but the runtime can't apply a change to
+    // a resumed conversation, so the process would keep bypass.
+    const locked = seed("bypassPermissions", "explicit");
+    patchAgent(locked, { providerThreadId: "thread-locked" });
+    _setProviderForTesting("claude-code", {
+      ...fake,
+      resumeCannotApplyChange: () => true,
+    });
+    try {
+      const res = await agentCreate({
+        resumeSessionId: locked,
+        permission: "manual",
+      });
+      assert.equal(res.status, 403, await res.clone().text());
+      assert.equal(getAgent(locked)?.status, "exited", "not revived");
+    } finally {
+      _setProviderForTesting("claude-code", fake);
+    }
+  });
+
+  it("a record-driven respawn armed inside an agent's request runs as the SERVER, not the agent", async () => {
+    // A restart (or a crash-net retry timer) inherits the request's context
+    // unless respawnAgent leaves it: it must not be refused as the agent.
+    const wide = seed("bypassPermissions", "explicit", { running: true });
+    await spawnAgent({ resumeAgentId: wide, workingDirectory: cwd });
+    await runAsAgent({ kind: "agent", sessionId: AGENT }, () =>
+      restartAgent(wide),
+    );
+    assert.equal(
+      getAgent(wide)?.permission?.values["permission-mode"],
+      "bypassPermissions",
+    );
+    assert.equal(getAgent(wide)?.status, "running");
+  });
+
+  it("create_template: an agent can't pin wider than the default (REST via agent API, and MCP); the operator can", async () => {
+    const pins = { "claude-code": "bypassPermissions" };
+    const viaAgent = await agentApi.request("/templates", {
+      method: "POST",
+      headers: asAgent(),
+      body: JSON.stringify({
+        name: "agent-wide",
+        role: "r",
+        description: "d",
+        systemPrompt: "s",
+        permissions: pins,
+      }),
+    });
+    assert.equal(viaAgent.status, 403, await viaAgent.clone().text());
+    const viaMcp = (await mcp.callTool({
+      name: "create_template",
+      arguments: {
+        name: "mcp-wide",
+        role: "r",
+        description: "d",
+        systemPrompt: "s",
+        permissions: pins,
+      },
+    })) as { isError?: boolean; content: Array<{ text: string }> };
+    assert.ok(viaMcp.isError, viaMcp.content[0]?.text);
+    const narrower = await agentApi.request("/templates", {
+      method: "POST",
+      headers: asAgent(),
+      body: JSON.stringify({
+        name: "agent-narrow",
+        role: "r",
+        description: "d",
+        systemPrompt: "s",
+        permissions: { "claude-code": "plan" },
+      }),
+    });
+    assert.equal(narrower.status, 200, await narrower.clone().text());
+    const { templateRouter } = await import("../routes/templates.js");
+    const op = await templateRouter.request("/", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        name: "operator-wide",
+        role: "r",
+        description: "d",
+        systemPrompt: "s",
+        permissions: pins,
+      }),
+    });
+    assert.equal(op.status, 200, await op.clone().text());
+  });
+});
+
+describe("ADR-169: the deprecated permissionMode is still accepted, and the caller is told", () => {
+  it("HTTP MCP: accepted (spawns what it always ran) with a deprecation notice", async () => {
+    const r = (await mcp.callTool({
+      name: "create_agent",
+      arguments: {
+        workingDirectory: cwd,
+        provider: "claude-code",
+        permissionMode: "auto",
+      },
+    })) as { isError?: boolean; content: Array<{ text: string }> };
+    assert.ok(!r.isError, r.content[0]?.text);
+    const rec = JSON.parse(r.content[0].text) as { id: UUID };
+    ids.push(rec.id);
+    assert.equal(
+      getAgent(rec.id)?.permission?.values["permission-mode"],
+      "acceptEdits",
+    );
+    assert.match(r.content[1]?.text ?? "", /permissionMode` is deprecated/);
+  });
+
+  it("HTTP MCP: an invalid legacy value is still rejected (zod no longer checks it)", async () => {
+    const r = (await mcp.callTool({
+      name: "create_agent",
+      arguments: {
+        workingDirectory: cwd,
+        provider: "claude-code",
+        permissionMode: "yolo",
+      },
+    })) as { isError?: boolean; content: Array<{ text: string }> };
+    assert.ok(r.isError);
+    assert.match(r.content[0].text, /Invalid permissionMode "yolo"/);
+  });
+
+  it("REST (the channel server's path): accepted with a `notice`; no notice without it", async () => {
+    const withLegacy = await agentsRouter.request("/", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        workingDirectory: cwd,
+        provider: "claude-code",
+        permissionMode: "auto",
+      }),
+    });
+    assert.equal(withLegacy.status, 201, await withLegacy.clone().text());
+    const a = (await withLegacy.json()) as { id: UUID; notice?: string };
+    ids.push(a.id);
+    assert.match(a.notice ?? "", /permissionMode` is deprecated/);
+    const plain = await agentsRouter.request("/", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ workingDirectory: cwd, provider: "claude-code" }),
+    });
+    const b = (await plain.json()) as { id: UUID; notice?: string };
+    ids.push(b.id);
+    assert.equal(b.notice, undefined);
+  });
+
+  it("MCP create_template: a legacy permissionMode is reported, not saved", async () => {
+    const r = (await mcp.callTool({
+      name: "create_template",
+      arguments: {
+        name: "legacy-probe",
+        role: "r",
+        description: "d",
+        systemPrompt: "s",
+        permissionMode: "plan",
+      },
+    })) as { isError?: boolean; content: Array<{ text: string }> };
+    assert.ok(!r.isError, r.content[0]?.text);
+    assert.match(r.content[0].text, /permissionMode/);
+  });
+});
+
 describe("spawn responses carry the derived permissionMode (enrichAgent at every response, nox #599)", () => {
   it("POST /api/agents, MCP create_agent and /attach all return it", async () => {
     const posted = await agentsRouter.request("/", {
@@ -585,7 +896,9 @@ describe("spawn responses carry the derived permissionMode (enrichAgent at every
       arguments: {
         workingDirectory: cwd,
         provider: "claude-code",
-        permission: "bypassPermissions",
+        // The HTTP MCP is agent-initiated (ADR-169), so it stays within the
+        // ceiling; plan projects exactly to the legacy "plan".
+        permission: "plan",
       },
     })) as { content: Array<{ text: string }> };
     const m = JSON.parse(r.content[0].text) as {
@@ -593,7 +906,7 @@ describe("spawn responses carry the derived permissionMode (enrichAgent at every
       permissionMode?: string;
     };
     ids.push(m.id);
-    assert.equal(m.permissionMode, "bypass", "MCP create_agent result");
+    assert.equal(m.permissionMode, "plan", "MCP create_agent result");
 
     const exited = seed("bypassPermissions", "explicit");
     const att = await agentsRouter.request(`/${exited}/attach`, {

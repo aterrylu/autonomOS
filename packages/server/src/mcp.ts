@@ -1,10 +1,14 @@
 import { randomUUID } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { isPermissionMode, PERMISSION_MODES } from "@autonomos/core";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { isInitializeRequest } from "@modelcontextprotocol/sdk/types.js";
+import { z } from "zod";
 import { enrichAgent } from "./agents/enrich.js";
+import { refuseTemplatePinsAboveCeiling } from "./agents/permissionCeiling.js";
 import {
+  DEPRECATED_PERMISSION_MODE_NOTE,
   parsePermissionInput,
   parseTemplatePermissions,
 } from "./agents/permissionInput.js";
@@ -20,6 +24,7 @@ import {
   resolveAgentByName,
   setManager,
 } from "./agents/store.js";
+import { runAsCaller } from "./callerContext.js";
 import {
   createEnvPreset,
   deleteEnvPreset,
@@ -122,11 +127,32 @@ function createMcpServer(): McpServer {
       instructions: MCP_INSTRUCTIONS_EXTERNAL,
     },
   );
+  // ADR-169: every tool call on this server is AGENT-initiated (an MCP
+  // client, not the operator's dashboard), so it runs as one. Wrapped at
+  // registration so a tool added later can't skip it. Detection plus a
+  // default-deny for this path, not proof of who is typing.
+  for (const method of ["tool", "registerTool"] as const) {
+    const register = server[method].bind(server) as (
+      ...a: unknown[]
+    ) => unknown;
+    (server as unknown as Record<string, unknown>)[method] = (
+      ...args: unknown[]
+    ) => {
+      const cb = args[args.length - 1] as (...x: unknown[]) => unknown;
+      args[args.length - 1] = (...x: unknown[]) =>
+        runAsCaller({ kind: "mcp-client" }, () => cb(...x));
+      return register(...args);
+    };
+  }
 
-  server.tool(
+  server.registerTool(
     "create_agent",
-    TOOL_CREATE_AGENT.description,
-    createAgentShape,
+    {
+      description: TOOL_CREATE_AGENT.description,
+      // Passthrough: the deprecated `permissionMode` is not advertised
+      // (ADR-169) but still ACCEPTED, and validated below.
+      inputSchema: z.object(createAgentShape).passthrough(),
+    },
     async (args) => {
       try {
         const tmpl = args.template ? getTemplate(args.template) : null;
@@ -165,7 +191,19 @@ function createMcpServer(): McpServer {
         // so it can prefer a resumed agent's own record over it. Collapsing to
         // DEFAULT_PERMISSION_MODE here made a body-less resume overwrite a
         // `bypass` record with the fallback. See SpawnParams.
-        const permissionMode = args.permissionMode;
+        const legacy = (args as { permissionMode?: unknown }).permissionMode;
+        if (legacy !== undefined && !isPermissionMode(legacy)) {
+          return {
+            content: [
+              {
+                type: "text",
+                text: `Invalid permissionMode ${JSON.stringify(legacy)} (deprecated; one of ${PERMISSION_MODES.join(", ")}). Pass \`permission\` in the runtime's own values instead.`,
+              },
+            ],
+            isError: true,
+          };
+        }
+        const permissionMode = legacy;
         const permissionInput = parsePermissionInput(
           args.provider,
           args.permission,
@@ -203,6 +241,14 @@ function createMcpServer(): McpServer {
               type: "text",
               text: JSON.stringify(enrichAgent(result.agent), null, 2),
             },
+            ...(permissionMode !== undefined
+              ? [
+                  {
+                    type: "text" as const,
+                    text: DEPRECATED_PERMISSION_MODE_NOTE,
+                  },
+                ]
+              : []),
           ],
         };
       } catch (err) {
@@ -428,10 +474,14 @@ function createMcpServer(): McpServer {
     },
   );
 
-  server.tool(
+  server.registerTool(
     "create_template",
-    TOOL_CREATE_TEMPLATE.description,
-    createTemplateShape,
+    {
+      description: TOOL_CREATE_TEMPLATE.description,
+      // Passthrough: a deprecated `permissionMode` is not advertised
+      // (ADR-169) but still reaches the handler, to be reported.
+      inputSchema: z.object(createTemplateShape).passthrough(),
+    },
     async (args) => {
       const permissions = parseTemplatePermissions(args.permissions);
       if (!permissions.ok) {
@@ -439,6 +489,14 @@ function createMcpServer(): McpServer {
           content: [{ type: "text", text: permissions.error }],
           isError: true,
         };
+      }
+      // ADR-169: an agent can't pin a runtime wider than the operator's default.
+      const refusal = refuseTemplatePinsAboveCeiling(
+        args.name,
+        permissions.permissions,
+      );
+      if (refusal) {
+        return { content: [{ type: "text", text: refusal }], isError: true };
       }
       try {
         saveTemplate(args.name, {
@@ -464,7 +522,8 @@ function createMcpServer(): McpServer {
                 (args.capabilities
                   ? `\n\n${DEPRECATED_CAPABILITIES_NOTE}`
                   : "") +
-                (args.permissionMode !== undefined
+                ((args as { permissionMode?: unknown }).permissionMode !==
+                undefined
                   ? `\n\n${DEPRECATED_TEMPLATE_PERMISSION_MODE_NOTE}`
                   : ""),
             },

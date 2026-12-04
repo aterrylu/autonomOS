@@ -6,6 +6,7 @@
  */
 
 import { Hono } from "hono";
+import { refuseTemplatePinsAboveCeiling } from "../agents/permissionCeiling.js";
 import { parseTemplatePermissions } from "../agents/permissionInput.js";
 import {
   DEPRECATED_CAPABILITIES_NOTE,
@@ -42,6 +43,10 @@ templateRouter.post("/", async (c) => {
   // (ADR-168, Q1): never stored, always reported.
   const permissions = parseTemplatePermissions(body.permissions);
   if (!permissions.ok) return c.json({ error: permissions.error }, 400);
+  // ADR-169: an agent can't pin a runtime wider than the operator's default.
+  const refusal = refuseTemplatePinsAboveCeiling(name, permissions.permissions);
+  if (refusal)
+    return c.json({ error: refusal, code: "ABOVE_OPERATOR_DEFAULT" }, 403);
   if (body.permissionMode !== undefined) {
     warnings.push(DEPRECATED_TEMPLATE_PERMISSION_MODE_NOTE);
     console.warn(
