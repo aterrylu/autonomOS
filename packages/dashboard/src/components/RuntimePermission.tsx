@@ -17,7 +17,6 @@ import {
   type Provider,
   type ProviderInfo,
   parseRuntimePermission,
-  permissionFromLegacyMode,
   RUNTIME_PERMISSIONS,
   type RuntimePermission,
 } from "@autonomos/core";
@@ -314,9 +313,9 @@ export function RuntimeCheckLine({
 
 /**
  * What a template pins for `runtime`: its canonical `permissions` entry, else
- * its legacy shared-vocabulary mode mapped to what that mode ACTUALLY ran,
- * else nothing (the operator's default applies). An entry that no longer
- * parses pins nothing — the server ignores it the same way.
+ * nothing (the operator's default applies). A deprecated `permissionMode` is
+ * not a pin (ADR-168, Q1), and an entry that no longer parses pins nothing —
+ * the server ignores both the same way.
  */
 export function templatePin(
   tmpl: AgentTemplate | null | undefined,
@@ -324,17 +323,14 @@ export function templatePin(
 ): RuntimePermission | undefined {
   if (!tmpl) return undefined;
   const values = tmpl.permissions?.[runtime];
-  if (values) {
-    const parsed = parseRuntimePermission(runtime, values);
-    return parsed.ok ? parsed.permission : undefined;
-  }
-  return tmpl.permissionMode
-    ? permissionFromLegacyMode(runtime, tmpl.permissionMode)
-    : undefined;
+  if (!values) return undefined;
+  const parsed = parseRuntimePermission(runtime, values);
+  return parsed.ok ? parsed.permission : undefined;
 }
 
-/** Every runtime's pin, as the explicit per-runtime map a save writes. A legacy
- *  mode becomes explicit pins, so a save never changes what the template ran. */
+/** Every runtime's pin, as the explicit per-runtime map a save writes. A
+ *  template's deprecated `permissionMode` is NOT a pin (ADR-168, Q1): it no
+ *  longer decides anything, so a save neither keeps nor converts it. */
 export function templatePins(
   tmpl: AgentTemplate | null | undefined,
 ): Partial<Record<Provider, RuntimePermission>> {

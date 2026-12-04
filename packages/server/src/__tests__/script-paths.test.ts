@@ -5,7 +5,10 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { after, before, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
-import type { ResolvedSpawnOptions } from "@autonomos/core";
+import {
+  defaultRuntimePermission,
+  type ResolvedSpawnOptions,
+} from "@autonomos/core";
 import {
   _resetConfigDirForTesting,
   _setConfigDirForTesting,
@@ -94,6 +97,7 @@ describe("claudeCodeProvider.buildArgs — statusLine command path", () => {
       mode: 0o600,
     });
     const options: ResolvedSpawnOptions = {
+      permission: defaultRuntimePermission("claude-code"),
       workingDirectory: "/tmp",
       cwd: "/tmp",
       sessionId: "test-session-id",

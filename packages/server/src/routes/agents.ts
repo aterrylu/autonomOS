@@ -11,6 +11,7 @@ import {
   type ExitReason,
   hierarchyOf,
   isExitReason,
+  legacyModeOf,
   permissionModeFromStored,
   toAgentTreeNode,
   type UUID,
@@ -122,7 +123,7 @@ agentsRouter.get("/:id/self", (c) => {
     managerStatus: manager?.status ?? null,
     project: me.project ?? null,
     directReports: h.liveReports.length,
-    permissionMode: me.permissionMode,
+    permissionMode: legacyModeOf(me),
     status: me.status,
   });
 });
@@ -460,7 +461,7 @@ agentsRouter.post("/", async (c) => {
       // Ranked BELOW the record on a resume — see SpawnParams. Naming a
       // template while resuming must not re-level an existing agent.
       templatePermissions: tmpl?.permissions,
-      templatePermissionMode: tmpl?.permissionMode,
+      templateLegacyMode: tmpl?.permissionMode,
       appendSystemPrompt: systemPrompt,
       template: templateName,
       managerId,
@@ -473,7 +474,7 @@ agentsRouter.post("/", async (c) => {
       // keep the resumed agent's existing preset.
       envPreset: body.envPreset,
     });
-    return c.json(result.agent, 201);
+    return c.json(enrichAgent(result.agent), 201);
   } catch (err) {
     // Let the boot-window case reach onError, which owns the 503 + Retry-After
     // shape. Re-throwing rather than duplicating that response here keeps one
@@ -556,7 +557,7 @@ agentsRouter.patch("/:id", async (c) => {
     patch: { name: result.name },
     version: result.version,
   });
-  return c.json(result);
+  return c.json(enrichAgent(result));
 });
 
 // ── Set manager ────────────────────────────────────────────────────
@@ -605,7 +606,7 @@ agentsRouter.post("/:id/manager", async (c) => {
     managerId: result.managerId,
     version: result.version,
   });
-  return c.json(result);
+  return c.json(enrichAgent(result));
 });
 
 // ── Attach (resume) ────────────────────────────────────────────────
@@ -638,7 +639,7 @@ agentsRouter.post("/:id/attach", async (c) => {
       // so this is the record's own value — cannot re-level the agent.
       envPreset: agent.envPreset,
     });
-    return c.json(result.agent);
+    return c.json(enrichAgent(result.agent));
   } catch (err) {
     // ADR-055: the boot-window case must reach onError (retryable 503) rather
     // than fall into the classifier below, which would map it to a generic
@@ -673,7 +674,7 @@ agentsRouter.post("/:id/restart", async (c) => {
   const agent = resolveAgent(param) ?? getAgentByProviderSessionId(param);
   if (!agent) return c.json({ error: `Agent "${param}" not found` }, 404);
   try {
-    return c.json(await restartAgent(agent.id));
+    return c.json(enrichAgent(await restartAgent(agent.id)));
   } catch (err) {
     if (err instanceof ControlPlaneNotReadyError) throw err;
     const message = err instanceof Error ? err.message : "Unknown error";

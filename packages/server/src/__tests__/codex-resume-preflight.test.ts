@@ -304,7 +304,7 @@ describe("Codex argv follows its canonical values (ADR-115)", () => {
       const args = codexProvider.buildArgs(
         opts({
           sidecarEndpoint: "ws://127.0.0.1:1",
-          permissionMode: m,
+          permission: permissionFromLegacyMode("codex", m),
         }) as ResolvedSpawnOptions,
       );
       assert.deepEqual(args, argsFor({}), m);

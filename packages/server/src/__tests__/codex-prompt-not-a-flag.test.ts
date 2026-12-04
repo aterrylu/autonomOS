@@ -3,7 +3,10 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
-import type { ResolvedSpawnOptions } from "@autonomos/core";
+import {
+  permissionFromLegacyMode,
+  type ResolvedSpawnOptions,
+} from "@autonomos/core";
 import {
   _resetConfigDirForTesting,
   _setConfigDirForTesting,
@@ -42,7 +45,7 @@ function options(
     sessionId: "11111111-1111-4111-8111-111111111111",
     agentName: "V11",
     providerSessionId: "22222222-2222-4222-8222-222222222222",
-    permissionMode: "ask",
+    permission: permissionFromLegacyMode("codex", "ask"),
     prompt: BYPASS,
     // The rest of ResolvedSpawnOptions' required shape (as in
     // provider-url-token.test.ts); none of it touches the prompt.
@@ -120,7 +123,7 @@ describe("a Codex prompt is never parsed as a flag (audit V11)", () => {
     const args = codexProvider.buildArgs(
       options({
         sidecarEndpoint: "unix:///tmp/x.sock",
-        permissionMode: "bypass",
+        permission: permissionFromLegacyMode("codex", "bypass"),
         prompt: "hello",
       }),
     );

@@ -24,7 +24,9 @@ import {
  *   (`ask`/`auto`/`plan`/`bypass`), mapped to exactly what it always ran.
  * - `record`: a resume — the existing agent's record stands.
  * - `template`: the template's canonical per-runtime pin.
- * - `template-legacy`: the template's deprecated shared-vocabulary mode.
+ * - `template-legacy`: HISTORICAL — a template's deprecated shared-vocabulary
+ *   mode decided this between ADR-168's first PR and its Q1 change. No spawn
+ *   produces it now; records that hold it still load and display.
  * - `operator-default`: the operator's per-runtime default (Settings → Runtimes).
  * - `built-in`: nothing above applied; the runtime's built-in default.
  */
@@ -48,8 +50,8 @@ export interface PermissionResolutionInput {
    * fresh spawn, fork or adopt has no record to defer to.
    */
   record?: RuntimePermission;
-  /** The template's permission for `runtime`, if the spawn names a template. */
-  template?: { permission: RuntimePermission; legacy: boolean };
+  /** The template's canonical pin for `runtime`, if it has one. */
+  template?: RuntimePermission;
   /** The operator's default for `runtime`; undefined when unset or unreadable. */
   operatorDefault?: RuntimePermission;
 }
@@ -70,12 +72,7 @@ export function resolvePermission(
   input: PermissionResolutionInput,
 ): PermissionResolution {
   const { runtime, requested, record, template, operatorDefault } = input;
-  const given = [
-    requested?.permission,
-    record,
-    template?.permission,
-    operatorDefault,
-  ];
+  const given = [requested?.permission, record, template, operatorDefault];
   if (given.some((p) => p !== undefined && p.runtime !== runtime))
     throw new Error(
       `resolvePermission: an input is in another runtime's values (want ${runtime})`,
@@ -86,11 +83,7 @@ export function resolvePermission(
       source: requested.legacy ? "explicit-legacy" : "explicit",
     };
   if (record) return { permission: record, source: "record" };
-  if (template)
-    return {
-      permission: template.permission,
-      source: template.legacy ? "template-legacy" : "template",
-    };
+  if (template) return { permission: template, source: "template" };
   if (operatorDefault)
     return { permission: operatorDefault, source: "operator-default" };
   return { permission: defaultRuntimePermission(runtime), source: "built-in" };

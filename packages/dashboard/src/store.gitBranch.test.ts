@@ -18,7 +18,10 @@ function agent(over: Partial<Agent>): Agent {
     status: "running",
     provider: "codex",
     providerSessionId: "c-1",
-    permissionMode: "ask",
+    permission: {
+      runtime: "claude-code",
+      values: { "permission-mode": "manual" },
+    },
     startedAt: 1,
     createdAt: 1,
     updatedAt: 1,

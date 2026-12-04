@@ -14,11 +14,10 @@ import { basename } from "node:path";
 import {
   type Agent,
   type AgentProvider,
-  DEFAULT_PERMISSION_MODE,
+  defaultRuntimePermission,
   describePermissionSource,
   type ExitReason,
   formatPermission,
-  legacyModeFor,
   legacyModeWasClamped,
   type PermissionMode,
   type PermissionSource,
@@ -826,28 +825,24 @@ export function requestedPermission(
 }
 
 /**
- * A template's permission for `runtime` (ADR-115: templates store a per-runtime
- * map of canonical values), else its legacy shared-vocabulary mode. A stored
- * value that no longer parses is ignored LOUDLY — the spawn then uses the
+ * A template's permission for `runtime`: its canonical per-runtime pin
+ * (ADR-115), else nothing. A template's deprecated shared-vocabulary
+ * `permissionMode` is NOT a pin (ADR-168, Q1) — the spawn says so instead. A
+ * stored pin that no longer parses is ignored LOUDLY; the spawn then uses the
  * operator's default, never a guess.
  */
 export function templatePermissionFor(
   runtime: Provider,
   permissions: Partial<Record<Provider, Record<string, string>>> | undefined,
-  legacyMode: PermissionMode | undefined,
 ): RuntimePermission | undefined {
   const values = permissions?.[runtime];
-  if (values) {
-    const parsed = parseRuntimePermission(runtime, values);
-    if (parsed.ok) return parsed.permission;
-    console.warn(
-      `[runtime] ignoring the template's ${runtime} permission ${JSON.stringify(values)}: ${parsed.error}`,
-    );
-    return undefined;
-  }
-  return legacyMode === undefined
-    ? undefined
-    : permissionFromLegacyMode(runtime, legacyMode);
+  if (!values) return undefined;
+  const parsed = parseRuntimePermission(runtime, values);
+  if (parsed.ok) return parsed.permission;
+  console.warn(
+    `[runtime] ignoring the template's ${runtime} permission ${JSON.stringify(values)}: ${parsed.error}`,
+  );
+  return undefined;
 }
 
 /**
@@ -977,6 +972,11 @@ function assertNotRestarting(existing: Agent, params: SpawnParams): void {
 }
 
 export interface SpawnParams extends SpawnOptions {
+  /** DEPRECATED caller input: the shared ask|auto|plan|bypass vocabulary,
+   *  still accepted on the wire and honored as `explicit-legacy` (ADR-168
+   *  Q4). Never a record's own value: a resume that forwards one re-levels
+   *  the agent (ADR-167). */
+  permissionMode?: PermissionMode;
   /** @internal Set only by restartAgent's own respawn (see assertNotRestarting). */
   fromRestart?: boolean;
   /** Internal autonomOS agent id to resume an existing record (was:
@@ -1006,27 +1006,16 @@ export interface SpawnParams extends SpawnOptions {
   /** Manager agent id for the org chart. */
   managerId?: UUID | null;
   /**
-   * The permission mode declared by the resolved template, if any — kept
-   * SEPARATE from the inherited `permissionMode` (which means "the caller
-   * explicitly asked for this") because the two rank differently on a resume.
-   *
-   * On a reattach, only an EXPLICIT `permissionMode` may change an existing
-   * agent's autonomy; a template's mode must not, or naming a template while
-   * resuming would silently re-level an agent someone deliberately set. This
-   * mirrors `respawnAgent`, which reads `tmpl?.systemPrompt` but pointedly not
-   * `tmpl?.permissionMode`. On a fresh spawn there is no record to defer to, so
-   * the template's mode applies normally.
-   *
-   * Callers MUST forward `undefined` rather than pre-resolving to
-   * DEFAULT_PERMISSION_MODE — collapsing it here erases the distinction between
-   * "the caller said `ask`" and "the caller said nothing", and the latter must
-   * leave a resumed agent's mode alone.
+   * The resolved template's DEPRECATED shared-vocabulary `permissionMode`, if
+   * any. It no longer decides anything (ADR-168, Terry's Q1): only a
+   * template's canonical per-runtime pin outranks the operator's default. It
+   * is passed only so a spawn it would have changed can SAY it was ignored.
    */
-  templatePermissionMode?: PermissionMode;
+  templateLegacyMode?: PermissionMode;
   /**
-   * The template's per-runtime permission map (ADR-115) — ranks exactly like
-   * `templatePermissionMode` (below an explicit request; never re-levels a
-   * resumed agent) and wins over it when it has an entry for the runtime.
+   * The template's per-runtime permission map (ADR-115): ranks below an
+   * explicit request and above the operator's default, and never re-levels a
+   * resumed agent.
    */
   templatePermissions?: Partial<Record<Provider, Record<string, string>>>;
   /**
@@ -1186,11 +1175,7 @@ export async function spawnAgent(params: SpawnParams): Promise<SpawnResult> {
   const templatePermission = templatePermissionFor(
     providerName,
     params.templatePermissions,
-    params.templatePermissionMode,
   );
-  const templateFromLegacy =
-    templatePermission !== undefined &&
-    params.templatePermissions?.[providerName] === undefined;
   // Falling back to the operator's default is where a changed default takes
   // effect — report an out-of-band change before any agent runs on it.
   if (explicitPermission === undefined && templatePermission === undefined)
@@ -1203,10 +1188,7 @@ export async function spawnAgent(params: SpawnParams): Promise<SpawnResult> {
       permission: explicitPermission,
       legacy: explicitFromLegacy,
     },
-    template: templatePermission && {
-      permission: templatePermission,
-      legacy: templateFromLegacy,
-    },
+    template: templatePermission,
     operatorDefault: operatorDefaultPermission(providerName),
   };
   // The setting a record that doesn't exist yet (fresh / fork / adopt) starts
@@ -1410,10 +1392,7 @@ export async function spawnAgent(params: SpawnParams): Promise<SpawnResult> {
   const recordPermission =
     agent.permission?.runtime === providerName
       ? agent.permission
-      : permissionFromLegacyMode(
-          providerName,
-          agent.permissionMode ?? DEFAULT_PERMISSION_MODE,
-        );
+      : defaultRuntimePermission(providerName);
   // A reattach resolves against its record; fresh/fork/adopt already resolved
   // (`newRecord`, baked into the just-built record).
   const decided =
@@ -1456,13 +1435,14 @@ export async function spawnAgent(params: SpawnParams): Promise<SpawnResult> {
   // Build provider args + env
   const { channels } = getSettings();
 
+  // The caller's deprecated request was resolved above; it never reaches a
+  // provider (ADR-168), so it is not spread into the resolved options.
+  const { permissionMode: _requestedLegacy, ...spawnRequest } = params;
   const resolved: ResolvedSpawnOptions = {
-    ...params,
-    // Must come AFTER the spread: params.permission(Mode) may be undefined, and
-    // the provider argv has to reflect the same resolved setting the record
-    // holds. `permissionMode` is only the legacy projection of `permission`.
+    ...spawnRequest,
+    // Must come AFTER the spread: params.permission may be undefined, and the
+    // provider argv has to reflect the same resolved setting the record holds.
     permission,
-    permissionMode: legacyModeFor(permission),
     sessionId: agent.id,
     agentName: agent.name,
     cwd,
@@ -1653,7 +1633,11 @@ export async function spawnAgent(params: SpawnParams): Promise<SpawnResult> {
       if (explicitPermission === undefined) {
         permission = actual;
         resolved.permission = actual;
-        resolved.permissionMode = legacyModeFor(actual);
+        // The record's source described the setting it CLAIMED, not this
+        // one: no rule chose what the conversation runs, so the provenance is
+        // unknown. Absent beats "from your default" on a value the default
+        // never said (nox, #598).
+        permissionSource = undefined;
       }
     }
   }
@@ -1681,7 +1665,6 @@ export async function spawnAgent(params: SpawnParams): Promise<SpawnResult> {
     // The request didn't apply: the record's own provenance stands.
     permissionSource = agent.permissionSource;
     resolved.permission = lock.effective;
-    resolved.permissionMode = legacyModeFor(lock.effective);
   }
 
   // A legacy shared-vocabulary mode this runtime never had (Codex auto/plan):
@@ -1695,6 +1678,19 @@ export async function spawnAgent(params: SpawnParams): Promise<SpawnResult> {
   ) {
     pendingNotices.push(
       `${agent.name}: "${params.permissionMode}" isn't a ${provider.displayName} setting, so it runs ${formatPermission(permission)} — what "${params.permissionMode}" always ran there. Pass ${provider.displayName}'s own values to choose another.`,
+    );
+  }
+
+  // Q1 (ADR-168): a template's deprecated `permissionMode` no longer decides.
+  // Say so on the spawn it WOULD have changed — a new agent that fell through
+  // to the operator's (or built-in) default — so the template's author learns
+  // to set a per-runtime pin.
+  if (
+    params.templateLegacyMode !== undefined &&
+    (decided.source === "operator-default" || decided.source === "built-in")
+  ) {
+    pendingNotices.push(
+      `${agent.name}: template "${params.template}" sets the deprecated permissionMode "${params.templateLegacyMode}", which no longer applies — it runs ${formatPermission(permission)}, ${describePermissionSource(decided.source)}. Set the template's ${provider.displayName} permission to choose one.`,
     );
   }
 

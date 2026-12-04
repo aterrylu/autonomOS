@@ -15,6 +15,7 @@ import { after, afterEach, beforeEach, describe, it } from "node:test";
 import {
   type AgentProvider,
   completePermission,
+  legacyModeOf,
   type PermissionMode,
   type ResolvedSpawnOptions,
   type RuntimePermission,
@@ -168,7 +169,7 @@ describe("spawnAgent reattach — Codex resume (ADR-104)", () => {
       getAgent(id)?.permission?.values.approval_policy,
       "on-request",
     );
-    assert.equal(getAgent(id)?.permissionMode, "ask");
+    assert.equal(legacyModeOf(getAgent(id) ?? {}), "ask");
     assert.ok(notices(id).some((m) => m.includes("was not applied")));
   });
 
@@ -180,7 +181,7 @@ describe("spawnAgent reattach — Codex resume (ADR-104)", () => {
       permissionMode: "bypass",
     });
     assert.equal(seen.at(-1)?.permission?.values.approval_policy, "on-request");
-    assert.equal(getAgent(id)?.permissionMode, "ask");
+    assert.equal(legacyModeOf(getAgent(id) ?? {}), "ask");
   });
 
   it("a record that lies about the thread's real setting is CORRECTED (silently wider was the bug)", async () => {
@@ -190,7 +191,7 @@ describe("spawnAgent reattach — Codex resume (ADR-104)", () => {
     const id = seed("ask");
     await spawnAgent({ workingDirectory: cwd, resumeAgentId: id });
     assert.equal(getAgent(id)?.permission?.values.approval_policy, "never");
-    assert.equal(getAgent(id)?.permissionMode, "bypass");
+    assert.equal(legacyModeOf(getAgent(id) ?? {}), "bypass");
     assert.ok(
       notices(id).some((m) =>
         m.includes("actually runs approval_policy=never"),
@@ -247,7 +248,7 @@ describe("spawnAgent reattach — Codex resume (ADR-104)", () => {
       });
       ids.push(agent.id);
       assert.equal(seen.at(-1)?.permission?.values.approval_policy, "never");
-      assert.equal(getAgent(agent.id)?.permissionMode, "bypass");
+      assert.equal(legacyModeOf(getAgent(agent.id) ?? {}), "bypass");
       // The operator changes the default; a body-less resume keeps the record.
       updateSettings({ runtimeDefaults: undefined });
       killAttachment(agent.id);

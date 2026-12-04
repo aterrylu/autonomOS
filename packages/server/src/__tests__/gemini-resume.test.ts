@@ -10,7 +10,10 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, it } from "node:test";
-import type { ResolvedSpawnOptions } from "@autonomos/core";
+import {
+  defaultRuntimePermission,
+  type ResolvedSpawnOptions,
+} from "@autonomos/core";
 
 process.env.AUTONOMOS_CONFIG_DIR = mkdtempSync(join(tmpdir(), "aos-gemres-"));
 const { geminiCliProvider } = await import("../providers/gemini-cli.js");
@@ -18,6 +21,7 @@ const { geminiCliProvider } = await import("../providers/gemini-cli.js");
 const ID = "6579618b-70f4-4830-9c63-646b23b7f3d9";
 const opts = (o: Partial<ResolvedSpawnOptions> = {}) =>
   ({
+    permission: defaultRuntimePermission("gemini-cli"),
     workingDirectory: "/w/g",
     cwd: "/w/g",
     sessionId: ID,

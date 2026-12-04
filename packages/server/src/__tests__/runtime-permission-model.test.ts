@@ -306,7 +306,7 @@ describe("resolvePermission — the one precedence order (ADR-168)", () => {
     runtime: "claude-code" as const,
     requested: { permission: cc("dontAsk"), legacy: false },
     record: cc("acceptEdits"),
-    template: { permission: cc("plan"), legacy: false },
+    template: cc("plan"),
     operatorDefault: cc("auto"),
   };
   it("explicit > record > template > operator default > built-in", () => {
@@ -336,20 +336,13 @@ describe("resolvePermission — the one precedence order (ADR-168)", () => {
       assert.equal(r.source, source);
     }
   });
-  it("a legacy spelling is labeled as such", () => {
+  it("an explicit legacy spelling is labeled as such (Q4)", () => {
     assert.equal(
       resolvePermission({
         runtime: "claude-code",
         requested: { permission: cc("manual"), legacy: true },
       }).source,
       "explicit-legacy",
-    );
-    assert.equal(
-      resolvePermission({
-        runtime: "claude-code",
-        template: { permission: cc("plan"), legacy: true },
-      }).source,
-      "template-legacy",
     );
   });
   it("refuses an input in another runtime's values", () => {

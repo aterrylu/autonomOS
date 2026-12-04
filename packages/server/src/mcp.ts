@@ -3,6 +3,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { isInitializeRequest } from "@modelcontextprotocol/sdk/types.js";
+import { enrichAgent } from "./agents/enrich.js";
 import {
   parsePermissionInput,
   parseTemplatePermissions,
@@ -63,6 +64,7 @@ import {
 } from "./schedules.js";
 import {
   DEPRECATED_CAPABILITIES_NOTE,
+  DEPRECATED_TEMPLATE_PERMISSION_MODE_NOTE,
   getTemplate,
   listTemplates,
   saveTemplate,
@@ -187,7 +189,7 @@ function createMcpServer(): McpServer {
           permissionMode,
           // Ranked BELOW the record on a resume — see SpawnParams.
           templatePermissions: tmpl?.permissions,
-          templatePermissionMode: tmpl?.permissionMode,
+          templateLegacyMode: tmpl?.permissionMode,
           appendSystemPrompt: systemPrompt,
           template: args.template,
           managerId,
@@ -197,7 +199,10 @@ function createMcpServer(): McpServer {
         });
         return {
           content: [
-            { type: "text", text: JSON.stringify(result.agent, null, 2) },
+            {
+              type: "text",
+              text: JSON.stringify(enrichAgent(result.agent), null, 2),
+            },
           ],
         };
       } catch (err) {
@@ -440,9 +445,8 @@ function createMcpServer(): McpServer {
           role: args.role,
           description: args.description,
           systemPrompt: args.systemPrompt,
-          // Undefined stays undefined: a template that names no permission
-          // uses the operator's per-runtime default (ADR-115), not `ask`.
-          permissionMode: args.permissionMode,
+          // A legacy `permissionMode` is never stored (ADR-168, Q1); a runtime
+          // without a pin uses the operator's default.
           permissions: permissions.permissions,
           model: args.model,
         });
@@ -459,6 +463,9 @@ function createMcpServer(): McpServer {
                 `Template "${args.name}" created at ~/.autonomos/templates/${args.name}.json` +
                 (args.capabilities
                   ? `\n\n${DEPRECATED_CAPABILITIES_NOTE}`
+                  : "") +
+                (args.permissionMode !== undefined
+                  ? `\n\n${DEPRECATED_TEMPLATE_PERMISSION_MODE_NOTE}`
                   : ""),
             },
           ],

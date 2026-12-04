@@ -8,7 +8,6 @@
  * Claude Code is the first implementation. Codex CLI and Gemini CLI follow.
  */
 
-import type { PermissionMode } from "./permissions";
 import type { RuntimePermission } from "./runtimePermissions";
 
 /** Minimal PTY interface for the startup watcher (avoids node-pty dependency in core) */
@@ -296,9 +295,6 @@ export interface SpawnOptions {
   /** The agent's permission setting in the runtime's own canonical values
    *  (ADR-115). What the provider builds its argv from. */
   permission?: RuntimePermission;
-  /** LEGACY projection of `permission` (ask|auto|plan|bypass) — never used
-   *  to build argv; kept for readers not yet moved to `permission`. */
-  permissionMode?: PermissionMode;
   /** Replace the default system prompt entirely */
   systemPrompt?: string;
   /** Append to the default system prompt */
@@ -335,6 +331,9 @@ export interface PrepareSpawnResult {
  * defaults, generated IDs, and computed derived values. Passed to buildArgs().
  */
 export interface ResolvedSpawnOptions extends SpawnOptions {
+  /** The resolved permission (ADR-168) — always set; providers build argv
+   *  from it and nothing else. */
+  permission: RuntimePermission;
   /** Pre-generated session ID (autonomOS internal) */
   sessionId: string;
   /** Resolved agent display name */

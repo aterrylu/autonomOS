@@ -36,6 +36,11 @@ const SAFE_NAME_RE = /^[a-z0-9][a-z0-9-]*$/;
  *  Long-running agents keep the pre-ADR tool schema in their context, so they
  *  will go on sending it well after the upgrade — and would otherwise be told
  *  the restriction succeeded. */
+/** A template's shared-vocabulary `permissionMode` no longer decides anything
+ *  (ADR-168, Q1): accepted on the wire, NOT stored, and reported back. */
+export const DEPRECATED_TEMPLATE_PERMISSION_MODE_NOTE =
+  "'permissionMode' is deprecated on templates and was not saved: it no longer decides what an agent runs. Set 'permissions' per runtime in that runtime's own values (e.g. { \"claude-code\": { \"permission-mode\": \"auto\" } }); a runtime without one uses the operator's default.";
+
 export const DEPRECATED_CAPABILITIES_NOTE =
   "'capabilities' is deprecated and was ignored — it never restricted anything (agents reach the same REST API directly). Restrict workers via systemPrompt instead.";
 

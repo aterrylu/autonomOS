@@ -32,7 +32,6 @@ import {
   DEFAULT_PERMISSION_MODE,
   type ExitReason,
   isPermissionMode,
-  legacyModeFor,
   legacyModeWasClamped,
   normalizeStoredPermission,
   PERMISSION_RUNTIMES,
@@ -170,19 +169,22 @@ function loadFromDisk(): Map<UUID, Agent> {
       // or hand-edited value is coerced rather than trusted blindly into the
       // provider mappers. Scrub the old boolean; the cleaned record is written
       // back on the next saveAgent. See ADR-045 + the permission-mode refactor.
-      const legacy = data as Agent & { autonomousMode?: boolean };
+      const legacy = data as Agent & {
+        autonomousMode?: boolean;
+        permissionMode?: unknown;
+      };
       const provider = data.provider as Provider;
       const stored = normalizeStoredPermission(provider, data.permission);
-      // A record with a canonical permission needs no legacy value: the
-      // projection is re-derived from it below, and is legitimately ABSENT
-      // when inexact (Claude Code `auto`). Coercing it here would count every
-      // such record as a migration on every load.
-      if (!stored && !isPermissionMode(data.permissionMode)) {
-        data.permissionMode =
-          permissionModeFromStored(data.permissionMode) ??
-          permissionModeFromLegacy(legacy.autonomousMode) ??
-          DEFAULT_PERMISSION_MODE;
-        migratedPermissionMode++;
+      // ADR-168: the legacy `permissionMode` is read here ONLY as input for a
+      // record that predates `permission`, and is never stored again — one
+      // stored representation. Readers that still want it derive it from
+      // `permission` at the API boundary (`legacyModeOf`, echo-safe).
+      let legacyMode: PermissionMode | undefined;
+      if (!stored) {
+        legacyMode =
+          permissionModeFromStored(legacy.permissionMode) ??
+          permissionModeFromLegacy(legacy.autonomousMode);
+        if (!isPermissionMode(legacy.permissionMode)) migratedPermissionMode++;
       }
       if ("autonomousMode" in legacy) delete legacy.autonomousMode;
       // ADR-115: the runtime-native permission. A record that predates it (or
@@ -191,21 +193,19 @@ function loadFromDisk(): Map<UUID, Agent> {
       // as on-request, so they're marked for a one-time notice at next spawn.
       if (!PERMISSION_RUNTIMES.includes(provider)) {
         // No permission table for this runtime (e.g. a removed provider): keep
-        // the record exactly as stored — never rewrite what it says (the
-        // projection would fall back to "ask" and quietly relabel it).
-      } else if (stored) {
-        data.permission = stored;
+        // the record exactly as stored — never rewrite what it says.
       } else {
-        const mode = data.permissionMode ?? DEFAULT_PERMISSION_MODE;
-        data.permission = permissionFromLegacyMode(provider, mode);
-        if (legacyModeWasClamped(provider, mode)) {
-          data.permissionMigratedFrom = data.permissionMode;
+        if (stored) {
+          data.permission = stored;
+        } else {
+          const mode = legacyMode ?? DEFAULT_PERMISSION_MODE;
+          data.permission = permissionFromLegacyMode(provider, mode);
+          if (legacyModeWasClamped(provider, mode))
+            data.permissionMigratedFrom = mode;
+          migratedPermission++;
         }
-        migratedPermission++;
+        delete legacy.permissionMode;
       }
-      // Keep the legacy projection consistent with what actually runs.
-      if (PERMISSION_RUNTIMES.includes(provider) && data.permission)
-        data.permissionMode = legacyModeFor(data.permission);
       // A provenance this build doesn't know (hand-edit, or a newer build's
       // value) is dropped rather than shown: "unknown" beats a wrong label.
       if (
@@ -450,7 +450,6 @@ export function patchAgent(
       | "template"
       | "project"
       | "permission"
-      | "permissionMode"
       | "providerThreadId"
       | "permissionMigratedFrom"
       | "envPreset"
@@ -464,10 +463,7 @@ export function patchAgent(
   if (expectedVersion !== undefined && existing.version !== expectedVersion) {
     return "stale";
   }
-  const merged = { ...existing, ...patch };
-  // The legacy projection always follows the native permission (ADR-115).
-  if (patch.permission) merged.permissionMode = legacyModeFor(patch.permission);
-  return saveAgent(merged);
+  return saveAgent({ ...existing, ...patch });
 }
 
 /** Set or clear an agent's manager. Cycle-checked.
@@ -574,7 +570,6 @@ export function markRunning(
       | "providerThreadId"
       | "permission"
       | "permissionSource"
-      | "permissionMode"
       | "permissionMigratedFrom"
       | "envPreset"
     >
@@ -586,20 +581,9 @@ export function markRunning(
   return saveAgent({
     ...existing,
     ...patch,
-    // permissionMode is the one patchable field that is NON-optional on Agent,
-    // so it can't use the "undefined clears it" convention the others rely on
-    // (see the doc above): spreading `permissionMode: undefined` would drop the
-    // key at saveAgent's JSON.stringify and silently demote the agent to the
-    // fallback mode on its next load. Absent means "keep the record's value".
-    //
-    // It is patchable at all because a resume may carry an explicit mode that
-    // differs from the record. Before this, markRunning could not express a
-    // mode, so such a resume spawned the PTY with the caller's mode while the
-    // record kept the old one — permanently. See ADR (permission-mode refactor).
+    // `permission` is never cleared by a resume: absent means "keep the
+    // record's value" (a spread `undefined` would drop it at JSON.stringify).
     permission: patch.permission ?? existing.permission,
-    permissionMode: patch.permission
-      ? legacyModeFor(patch.permission)
-      : (patch.permissionMode ?? existing.permissionMode),
     status: "running" as AgentStatus,
     exitReason: undefined,
     exitedAt: undefined,
@@ -687,8 +671,9 @@ export function buildAgent(params: {
   workingDirectory: string;
   provider: Provider;
   providerSessionId: string;
-  /** Legacy input, for callers that still speak it. Ignored when
-   *  \`permission\` is given; neither → the fail-closed default. */
+  /** Legacy input, for callers that still speak it: mapped to \`permission\`
+   *  and NOT stored (ADR-168). Ignored when \`permission\` is given; neither
+   *  → the fail-closed default. */
   permissionMode?: PermissionMode;
   /** The runtime-native setting (ADR-115). Given → the legacy projection is
    *  derived from it; omitted → derived from \`permissionMode\`. */
@@ -719,9 +704,6 @@ export function buildAgent(params: {
         params.provider,
         params.permissionMode ?? DEFAULT_PERMISSION_MODE,
       ),
-    permissionMode: params.permission
-      ? legacyModeFor(params.permission)
-      : (params.permissionMode ?? DEFAULT_PERMISSION_MODE),
     ...(params.permissionSource
       ? { permissionSource: params.permissionSource }
       : {}),

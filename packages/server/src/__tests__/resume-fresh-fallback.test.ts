@@ -3,7 +3,10 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
-import type { ResolvedSpawnOptions } from "@autonomos/core";
+import {
+  defaultRuntimePermission,
+  type ResolvedSpawnOptions,
+} from "@autonomos/core";
 import {
   resumeSafetyNetArmed,
   retainedThreadCrashNotice,
@@ -45,6 +48,7 @@ function baseOptions(
   overrides: Partial<ResolvedSpawnOptions> = {},
 ): ResolvedSpawnOptions {
   return {
+    permission: defaultRuntimePermission("claude-code"),
     workingDirectory: "/tmp/proj",
     cwd: "/tmp/proj",
     sessionId: "test-session-id",
@@ -166,14 +170,22 @@ describe("provider parity — the pre-flight hook is claude-code-only", () => {
   it("codex buildArgs: fresh --remote when no thread id, resume when present", () => {
     const ep = "ws://127.0.0.1:5000";
     const fresh = codexProvider.buildArgs(
-      baseOptions({ sidecarEndpoint: ep, providerThreadId: undefined }),
+      baseOptions({
+        permission: defaultRuntimePermission("codex"),
+        sidecarEndpoint: ep,
+        providerThreadId: undefined,
+      }),
     );
     assert.ok(fresh.includes("--remote"), "fresh codex uses --remote");
     assert.ok(!fresh.includes("resume"), "fresh codex must not resume");
 
     const tid = "44444444-4444-4444-8444-444444444444";
     const resumed = codexProvider.buildArgs(
-      baseOptions({ sidecarEndpoint: ep, providerThreadId: tid }),
+      baseOptions({
+        permission: defaultRuntimePermission("codex"),
+        sidecarEndpoint: ep,
+        providerThreadId: tid,
+      }),
     );
     assert.equal(resumed[0], "resume");
     assert.equal(resumed[1], tid);

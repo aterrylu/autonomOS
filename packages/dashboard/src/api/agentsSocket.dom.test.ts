@@ -64,7 +64,10 @@ function agent(id: string): Agent {
     name: id,
     managerId: null,
     workingDirectory: "/tmp",
-    permissionMode: "ask",
+    permission: {
+      runtime: "claude-code",
+      values: { "permission-mode": "manual" },
+    },
     status: "running",
     provider: "claude-code",
     providerSessionId: id,

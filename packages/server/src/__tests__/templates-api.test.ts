@@ -90,6 +90,54 @@ describe("POST /api/templates — deprecated capabilities reporting (ADR-058)", 
     );
   });
 
+  it("a VALID legacy permissionMode is reported and NOT saved (ADR-168, Q1)", async () => {
+    const { status, json } = await post({
+      ...base,
+      name: "legacy-mode",
+      permissionMode: "bypass",
+    });
+    assert.equal(status, 200);
+    assert.ok(
+      (json.warnings as string[] | undefined)?.some((w) =>
+        w.includes("deprecated on templates and was not saved"),
+      ),
+      "the caller learns the mode does nothing",
+    );
+    const { getTemplate } = await import("../templates.js");
+    assert.equal(getTemplate("legacy-mode")?.permissionMode, undefined);
+  });
+
+  it("the MCP create_template reports and drops it the same way", async () => {
+    const { Client } = await import(
+      "@modelcontextprotocol/sdk/client/index.js"
+    );
+    const { InMemoryTransport } = await import(
+      "@modelcontextprotocol/sdk/inMemory.js"
+    );
+    const { _createMcpServerForTesting } = await import("../mcp.js");
+    const server = _createMcpServerForTesting();
+    const [ct, st] = InMemoryTransport.createLinkedPair();
+    await server.connect(st);
+    const client = new Client({ name: "tmpl-test", version: "1.0.0" });
+    await client.connect(ct);
+    try {
+      const r = (await client.callTool({
+        name: "create_template",
+        arguments: { ...base, name: "legacy-mcp", permissionMode: "bypass" },
+      })) as { isError?: boolean; content: Array<{ text: string }> };
+      assert.ok(!r.isError, r.content[0]?.text);
+      assert.ok(
+        r.content[0]?.text.includes(
+          "deprecated on templates and was not saved",
+        ),
+      );
+      const { getTemplate } = await import("../templates.js");
+      assert.equal(getTemplate("legacy-mcp")?.permissionMode, undefined);
+    } finally {
+      await client.close();
+    }
+  });
+
   it("keeps a DEPRECATED capabilities marker on the channel create_template schema", async () => {
     // The channel MCP schema declares `capabilities` ONLY so the field can be
     // reported rather than silently dropped by zod. It reads like dead code —

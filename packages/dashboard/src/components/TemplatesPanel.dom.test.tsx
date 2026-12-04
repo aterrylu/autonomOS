@@ -56,14 +56,30 @@ const bypassTemplate: AgentTemplate = {
   role: "Feature Worker",
   description: "Implements features end to end",
   systemPrompt: "You are a Feature Worker.",
-  permissionMode: "bypass",
+  permissions: {
+    "claude-code": { "permission-mode": "bypassPermissions" },
+    codex: { approval_policy: "never", sandbox_mode: "danger-full-access" },
+    "gemini-cli": { "approval-mode": "yolo" },
+  },
 };
 
 const planTemplate: AgentTemplate = {
   role: "Reviewer",
   description: "Reads and reports",
   systemPrompt: "You are a Reviewer.",
-  permissionMode: "plan",
+  permissions: {
+    "claude-code": { "permission-mode": "plan" },
+    "gemini-cli": { "approval-mode": "plan" },
+  },
+};
+
+/** Only the DEPRECATED shared-vocabulary mode: since ADR-168 (Q1) it pins
+ *  nothing — every runtime follows the operator's default. */
+const legacyOnlyTemplate: AgentTemplate = {
+  role: "Old Worker",
+  description: "Written before per-runtime pins",
+  systemPrompt: "You are an Old Worker.",
+  permissionMode: "bypass",
 };
 
 /** Pins in the runtimes' own values (ADR-115), plus a field the editor
@@ -107,8 +123,7 @@ describe("TemplatesPanel", () => {
 
   it("shows each template's permission per runtime, in the runtime's own values", () => {
     // This slot used to read "N capabilities" — a count of a field that
-    // controlled nothing. The permission is what actually governs the agent;
-    // a legacy mode shows as what it ran on each runtime.
+    // controlled nothing. The permission is what actually governs the agent.
     render(<TemplatesPanel />);
     const chip = (role: string, runtime: string) =>
       pinRow(card(role), runtime).querySelector("[data-permission-chip]")
@@ -152,25 +167,34 @@ describe("TemplatesPanel", () => {
     ).toBeInTheDocument();
   });
 
-  it("saving a legacy-mode template writes the explicit pins it always ran", async () => {
-    // A "bypass" template must not be silently demoted to the default just
-    // because the operator edited its description — its legacy mode becomes
-    // the per-runtime values it actually ran.
+  it("a legacy-only template pins nothing: every runtime follows your default (Q1)", async () => {
+    seedPoll({ old: legacyOnlyTemplate });
+    render(<TemplatesPanel />);
+    for (const runtime of ["claude-code", "codex", "gemini-cli"]) {
+      expect(
+        await within(pinRow(card("Old Worker"), runtime)).findByText(
+          "follows your default",
+        ),
+      ).toBeInTheDocument();
+    }
+  });
+
+  it("saving a legacy-only template drops the dead mode and writes no pin (Q1)", async () => {
+    // Before ADR-168's Q1 a save converted `permissionMode: "bypass"` into
+    // explicit bypass pins. Now the legacy mode no longer applies, and
+    // converting it would quietly RE-GRANT it as a real pin on any edit.
+    seedPoll({ old: legacyOnlyTemplate });
     const user = userEvent.setup();
     render(<TemplatesPanel />);
 
-    await user.click(screen.getByText("Feature Worker"));
+    await user.click(screen.getByText("Old Worker"));
     const save = await screen.findByRole("button", { name: /save|update/i });
     await user.click(save);
 
     await waitFor(() => expect(saveTemplate).toHaveBeenCalled());
     const [, payload] = saveTemplate.mock.calls[0];
     expect(payload).not.toHaveProperty("permissionMode");
-    expect(payload.permissions?.["claude-code"]?.["permission-mode"]).toBe(
-      "bypassPermissions",
-    );
-    expect(payload.permissions?.codex?.approval_policy).toBe("never");
-    expect(payload.permissions?.["gemini-cli"]?.["approval-mode"]).toBe("yolo");
+    expect(payload.permissions).toBeUndefined();
     expect(payload).not.toHaveProperty("capabilities");
   });
 

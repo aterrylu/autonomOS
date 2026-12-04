@@ -53,6 +53,7 @@ const { buildAgent, insertAgent, getAgent, markExited, _resetCacheForTesting } =
 const {
   RUNTIME_PERMISSIONS,
   completePermission,
+  legacyModeOf,
   permissionFromLegacyMode,
   samePermission,
 } = await import("@autonomos/core");
@@ -130,7 +131,7 @@ function assertKept(id: UUID, value: string, path: string) {
     value,
     `${path}: the record must still say ${value}`,
   );
-  assertEchoSafe(rec?.permissionMode, want, `${path} record`);
+  assertEchoSafe(legacyModeOf(rec ?? {}), want, `${path} record`);
 }
 
 beforeEach(() => {

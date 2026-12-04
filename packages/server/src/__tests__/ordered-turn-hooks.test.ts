@@ -9,7 +9,10 @@ process.env.AUTONOMOS_CONFIG_DIR = mkdtempSync(
   join(tmpdir(), "aos-ordered-hooks-"),
 );
 
-import type { ResolvedSpawnOptions } from "@autonomos/core";
+import {
+  defaultRuntimePermission,
+  type ResolvedSpawnOptions,
+} from "@autonomos/core";
 import { mintAgentToken } from "../agentCredentials.js";
 import { claudeCodeProvider } from "../providers/claude-code.js";
 import { HOOK_CMD } from "../providers/shared.js";
@@ -34,6 +37,7 @@ import {
 
 function baseOptions(): ResolvedSpawnOptions {
   return {
+    permission: defaultRuntimePermission("claude-code"),
     workingDirectory: "/work",
     cwd: "/work",
     sessionId: "11111111-1111-4111-8111-111111111111",

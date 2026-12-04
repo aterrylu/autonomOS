@@ -118,7 +118,10 @@ describe("restart pane guard (restartingIds)", () => {
     name: "b1",
     managerId: null,
     workingDirectory: "/x",
-    permissionMode: "ask",
+    permission: {
+      runtime: "claude-code",
+      values: { "permission-mode": "manual" },
+    },
     status: "running",
     provider: "claude-code",
     providerSessionId: "b1",

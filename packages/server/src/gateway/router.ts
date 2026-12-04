@@ -24,7 +24,11 @@ import type {
   GatewayMessage,
   GatewayWsMessage,
 } from "@autonomos/core";
-import { formatPermission, HANDOFF_QUEUE_CAP } from "@autonomos/core";
+import {
+  formatPermission,
+  HANDOFF_QUEUE_CAP,
+  legacyModeOf,
+} from "@autonomos/core";
 import type { WSContext, WSReadyState } from "hono/ws";
 import { noteChannelServerRegistered } from "../agents/channelServerCheck.js";
 import { getAgentSidecarEndpoint } from "../agents/runtime.js";
@@ -544,7 +548,7 @@ export async function getAgentList(): Promise<AgentInfo[]> {
       name: a.name,
       uri: `agent://${a.name}`,
       status: "running",
-      permissionMode: a.permissionMode,
+      permissionMode: legacyModeOf(a),
       permission: a.permission ? formatPermission(a.permission) : undefined,
     }));
 }

@@ -8,10 +8,12 @@ import { describe, it } from "node:test";
 import {
   completePermission,
   DEFAULT_PERMISSION_MODE,
+  defaultRuntimePermission,
   isPermissionMode,
   PERMISSION_MODE_INFO,
   PERMISSION_MODES,
   type PermissionMode,
+  permissionFromLegacyMode,
   permissionModeFromLegacy,
   permissionModeFromStored,
   type ResolvedSpawnOptions,
@@ -32,6 +34,7 @@ function baseOptions(
   overrides: Partial<ResolvedSpawnOptions> = {},
 ): ResolvedSpawnOptions {
   return {
+    permission: defaultRuntimePermission("claude-code"),
     workingDirectory: "/work",
     cwd: "/work",
     sessionId: "11111111-1111-4111-8111-111111111111",
@@ -162,7 +165,9 @@ describe("claude-code permission mapping", () => {
   for (const mode of ["auto", "plan", "bypass"] as const) {
     it(`maps '${mode}' to the leading Claude flags`, () => {
       const args = claudeCodeProvider.buildArgs(
-        baseOptions({ permissionMode: mode }),
+        baseOptions({
+          permission: permissionFromLegacyMode("claude-code", mode),
+        }),
       );
       assert.deepEqual(args.slice(0, expected[mode].length), expected[mode]);
     });
@@ -170,7 +175,9 @@ describe("claude-code permission mapping", () => {
 
   it("ask mode emits NO permission flag (claude's built-in default)", () => {
     const args = claudeCodeProvider.buildArgs(
-      baseOptions({ permissionMode: "ask" }),
+      baseOptions({
+        permission: permissionFromLegacyMode("claude-code", "ask"),
+      }),
     );
     assert.ok(!args.includes("--permission-mode"));
     assert.ok(!args.includes("--dangerously-skip-permissions"));
@@ -178,7 +185,9 @@ describe("claude-code permission mapping", () => {
 
   it("bypass does NOT also pass --permission-mode", () => {
     const args = claudeCodeProvider.buildArgs(
-      baseOptions({ permissionMode: "bypass" }),
+      baseOptions({
+        permission: permissionFromLegacyMode("claude-code", "bypass"),
+      }),
     );
     assert.ok(!args.includes("--permission-mode"));
   });
@@ -199,7 +208,9 @@ describe("gemini-cli permission mapping", () => {
   for (const mode of PERMISSION_MODES) {
     it(`maps '${mode}' to --approval-mode ${expected[mode]}`, () => {
       const args = geminiCliProvider.buildArgs(
-        baseOptions({ permissionMode: mode }),
+        baseOptions({
+          permission: permissionFromLegacyMode("gemini-cli", mode),
+        }),
       );
       const idx = args.indexOf("--approval-mode");
       assert.ok(idx >= 0, "expected --approval-mode flag");
@@ -241,17 +252,5 @@ describe("canonical values → argv (ADR-115): every value in the table", () => 
       );
       assert.equal(args[args.indexOf("--approval-mode") + 1], value);
     }
-  });
-  it("the canonical permission wins over a stale legacy permissionMode", () => {
-    const args = claudeCodeProvider.buildArgs(
-      baseOptions({
-        permissionMode: "bypass",
-        permission: completePermission("claude-code", {
-          "permission-mode": "dontAsk",
-        }),
-      }),
-    );
-    assert.ok(!args.includes("--dangerously-skip-permissions"));
-    assert.equal(args[args.indexOf("--permission-mode") + 1], "dontAsk");
   });
 });

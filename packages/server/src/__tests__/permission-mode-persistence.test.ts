@@ -30,7 +30,13 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, afterEach, before, beforeEach, describe, it } from "node:test";
-import type { PermissionMode, UUID } from "@autonomos/core";
+import {
+  legacyModeFor,
+  legacyModeOf,
+  type PermissionMode,
+  permissionFromLegacyMode,
+  type UUID,
+} from "@autonomos/core";
 import {
   _resetCacheForTesting,
   buildAgent,
@@ -81,7 +87,14 @@ describe("permission mode survives the reattach persist", () => {
     const raw = JSON.parse(
       readFileSync(join(tmpDir, "agents", `${id}.json`), "utf-8"),
     );
-    return raw.permissionMode;
+    // ONE stored representation (ADR-168): the legacy field is never on disk;
+    // the mode a reader sees is derived from the canonical permission.
+    assert.equal(
+      "permissionMode" in raw,
+      false,
+      `${id}: the legacy permissionMode must not be stored`,
+    );
+    return raw.permission ? legacyModeFor(raw.permission) : undefined;
   }
 
   it("an explicit mode on reattach is written to the record", () => {
@@ -95,11 +108,11 @@ describe("permission mode survives the reattach persist", () => {
       provider: "claude-code",
       providerSessionId: "agent-escalate",
       startedAt: Date.now(),
-      permissionMode: "bypass",
+      permission: permissionFromLegacyMode("claude-code", "bypass"),
     });
 
     assert.equal(
-      getAgent("agent-escalate" as UUID)?.permissionMode,
+      legacyModeOf(getAgent("agent-escalate" as UUID) ?? {}),
       "bypass",
       "the record must follow the mode the process was actually launched with",
     );
@@ -120,18 +133,21 @@ describe("permission mode survives the reattach persist", () => {
       provider: "claude-code",
       providerSessionId: "agent-restrict",
       startedAt: Date.now(),
-      permissionMode: "plan",
+      permission: permissionFromLegacyMode("claude-code", "plan"),
     });
 
-    assert.equal(getAgent("agent-restrict" as UUID)?.permissionMode, "plan");
+    assert.equal(
+      legacyModeOf(getAgent("agent-restrict" as UUID) ?? {}),
+      "plan",
+    );
     assert.equal(modeOnDisk("agent-restrict"), "plan");
   });
 
   it("omitting the mode PRESERVES the record's — it must never blank it", () => {
     // markRunning's other patchable fields use "undefined means clear it"
-    // (providerThreadId relies on it). permissionMode is non-optional on Agent,
-    // so the same convention would drop the key at JSON.stringify and silently
-    // demote the agent to the fallback mode on its next load. Absent means keep.
+    // (providerThreadId relies on it). `permission` must not: dropping it at
+    // JSON.stringify would re-default the agent on its next load. Absent means
+    // keep.
     seed("agent-keep", "bypass");
     markExited("agent-keep" as UUID, "crashed");
 
@@ -142,7 +158,7 @@ describe("permission mode survives the reattach persist", () => {
     });
 
     assert.equal(
-      getAgent("agent-keep" as UUID)?.permissionMode,
+      legacyModeOf(getAgent("agent-keep" as UUID) ?? {}),
       "bypass",
       "a body-less restart must not silently demote a deliberately autonomous agent",
     );
@@ -164,11 +180,11 @@ describe("permission mode survives the reattach persist", () => {
       provider: "claude-code",
       providerSessionId: "agent-explicit-undef",
       startedAt: Date.now(),
-      permissionMode: undefined,
+      permission: undefined,
     });
 
     assert.equal(
-      getAgent("agent-explicit-undef" as UUID)?.permissionMode,
+      legacyModeOf(getAgent("agent-explicit-undef" as UUID) ?? {}),
       "auto",
     );
     assert.equal(modeOnDisk("agent-explicit-undef"), "auto");
@@ -202,13 +218,13 @@ describe("permission mode survives the reattach persist", () => {
         provider: record.provider,
         providerSessionId: record.providerSessionId,
         startedAt: Date.now(),
-        permissionMode: record.permissionMode,
+        permission: record.permission,
       });
     }
 
     for (const [id, mode] of fleet) {
       assert.equal(
-        getAgent(id as UUID)?.permissionMode,
+        legacyModeOf(getAgent(id as UUID) ?? {}),
         mode,
         `${id} must come back as ${mode}, not another agent's mode`,
       );
