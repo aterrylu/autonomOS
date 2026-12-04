@@ -48,6 +48,7 @@ import {
   startCodexStatusWatch,
   suspendCodexControl,
 } from "../gateway/codexControl.js";
+import { noteAgyOsc9 } from "../providers/agyInbound.js";
 import { getProvider } from "../providers/index.js";
 import { instrumentPtyInput, withPtyInputSource } from "../ptyInputLog.js";
 import {
@@ -2006,6 +2007,7 @@ export async function spawnAgent(params: SpawnParams): Promise<SpawnResult> {
   if (osc9Events?.length) {
     const feed = createOsc9Scanner((text) => {
       if (live.get(resolved.sessionId)?.pty !== pty) return;
+      noteAgyOsc9(resolved.sessionId, text);
       const match = osc9Events.find((o) => o.text === text);
       if (!match) return;
       ingestHookEvent(

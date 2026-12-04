@@ -21,6 +21,7 @@ import {
 } from "../agents/store.js";
 import { emitAgentDelta } from "../events/agents.js";
 import { noteHandoffDelivery } from "../handoffDelivery.js";
+import { noteAgyHookEvent } from "../providers/agyInbound.js";
 import { getProvider } from "../providers/index.js";
 
 /**
@@ -561,6 +562,8 @@ export function ingestHookEvent(
 ): string {
   const event = body.hook_event_name ?? "unknown";
   const timestamp = Date.now();
+  // Antigravity CLI's approval-dialog tracking (no-op for other agents).
+  noteAgyHookEvent(sessionId, body as { hook_event_name?: string });
 
   // Prompt delivery receipt — sessions spawned with a starting prompt are
   // tracked until UserPromptSubmit (or turn activity) confirms delivery.

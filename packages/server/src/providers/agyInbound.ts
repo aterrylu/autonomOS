@@ -83,6 +83,15 @@ export interface AgySession {
   enterPending: boolean;
   failingSince?: number;
   stuckNoticeSent: boolean;
+  /** agy's approval dialog, tracked from agy's own signals rather than the
+   *  derived status (a late hook could overwrite that while it's open). */
+  dialog: {
+    open: boolean;
+    /** The tool step it asks about (`stepIdx`), when known. */
+    step?: number;
+    /** The last PreToolUse step seen: the one a dialog opening is for. */
+    lastPreStep?: number;
+  };
 }
 
 export const agySessions = new Map<string, AgySession>();
@@ -118,6 +127,7 @@ export function prepareAgyInbound(agentId: string, binary: string): string[] {
     pumping: false,
     suspended: false,
     enterPending: false,
+    dialog: { open: false },
     stuckNoticeSent: false,
   };
   agySessions.set(agentId, s);
@@ -151,4 +161,62 @@ export function _primeAgyFlagForTesting(binary: string, ok: boolean): void {
     // keyed on the name
   }
   flagCache.set(key, ok);
+}
+
+// ── agy's approval dialog ─────────────────────────────────────────────────
+
+/** agy 1.5.23's OSC 9 texts (raw PTY, `notifications: true`). */
+export const AGY_OSC9_DIALOG = "Antigravity CLI needs tool confirmation";
+export const AGY_OSC9_READY = "Antigravity CLI is ready for input";
+
+/** An OSC 9 from this agent's agy (the runtime's PTY tap). */
+export function noteAgyOsc9(agentId: string, text: string): void {
+  const s = agySessions.get(agentId);
+  if (!s) return;
+  if (text === AGY_OSC9_DIALOG) {
+    s.dialog.open = true;
+    s.dialog.step = s.dialog.lastPreStep;
+  } else if (text === AGY_OSC9_READY) {
+    s.dialog.open = false;
+  }
+}
+
+/**
+ * A hook event of this agent (already in Claude Code's vocabulary). The
+ * dialog closes only on proof it's gone: the PostToolUse (or failure) of the
+ * step it asked about, the turn ending, or a new prompt. A late PostToolUse
+ * of an EARLIER step (the relay's curl gives up after 2s, so the server can
+ * see it after the next dialog opened) leaves it open.
+ */
+export function noteAgyHookEvent(
+  agentId: string,
+  event: { hook_event_name?: string; stepIdx?: unknown },
+): void {
+  const s = agySessions.get(agentId);
+  if (!s) return;
+  const step = typeof event.stepIdx === "number" ? event.stepIdx : undefined;
+  switch (event.hook_event_name) {
+    case "PreToolUse":
+      if (step !== undefined) s.dialog.lastPreStep = step;
+      return;
+    case "PostToolUse":
+    case "PostToolUseFailure":
+      if (
+        s.dialog.step === undefined ||
+        step === undefined ||
+        step >= s.dialog.step
+      )
+        s.dialog.open = false;
+      return;
+    case "Stop":
+    case "UserPromptSubmit":
+    case "SessionStart":
+    case "SessionEnd":
+      s.dialog.open = false;
+      return;
+  }
+}
+
+export function agyDialogOpen(agentId: string): boolean {
+  return agySessions.get(agentId)?.dialog.open === true;
 }

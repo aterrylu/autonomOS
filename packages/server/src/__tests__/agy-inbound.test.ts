@@ -45,8 +45,11 @@ import {
 import { csrfFlagVerdict } from "../providers/agyFlags.js";
 import {
   _primeAgyFlagForTesting,
+  AGY_OSC9_DIALOG,
+  AGY_OSC9_READY,
   agyInboundFlags,
   agyLogFile,
+  noteAgyOsc9,
   prepareAgyInbound,
 } from "../providers/agyInbound.js";
 import {
@@ -151,13 +154,26 @@ function spawnAgy(id: string, opts: { logPort?: boolean } = {}): string {
 
 const event = (id: string, e: Record<string, unknown>) =>
   ingestHookEvent(id, e as unknown as HookEvent, getAgent(id));
-const openDialog = (id: string) =>
+/** What agy does when a tool needs approval: PreToolUse for the step, then
+ *  the OSC 9 (which the runtime turns into a permission-prompt Notification). */
+function openDialog(id: string, step = 1): void {
+  event(id, {
+    hook_event_name: "PreToolUse",
+    tool_name: "run_command",
+    stepIdx: step,
+  });
+  noteAgyOsc9(id, AGY_OSC9_DIALOG);
   event(id, {
     hook_event_name: "Notification",
     notification_type: "permission_prompt",
   });
-const closeDialog = (id: string) =>
-  event(id, { hook_event_name: "PostToolUse", tool_name: "run_command" });
+}
+const closeDialog = (id: string, step = 1) =>
+  event(id, {
+    hook_event_name: "PostToolUse",
+    tool_name: "run_command",
+    stepIdx: step,
+  });
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 async function within<T>(p: Promise<T>, ms: number): Promise<T | "pending"> {
@@ -406,6 +422,48 @@ describe("paste fallback", () => {
       true,
     );
     assert.equal(writes[1], "\r");
+  });
+
+  it("a late hook can't reopen the gate while agy's dialog is open (hook-order race)", async () => {
+    _primeAgyFlagForTesting(BIN, false);
+    const id = seedAgy("Max");
+    prepareAgyInbound(id, BIN);
+    const { writes, pty } = fakePty();
+    attachAgyPty(id, pty);
+    openDialog(id, 3);
+    // A hook delivered late flips the derived status away from needs_input...
+    event(id, { hook_event_name: "PreToolUse", tool_name: "view_file" });
+    // ...and a PostToolUse of an EARLIER step lands after the dialog opened.
+    closeDialog(id, 2);
+    const p = deliverToAgy(id, "careful");
+    assert.equal(await within(p, 200), "pending");
+    assert.deepEqual(
+      writes,
+      [],
+      "agy's own signal still says the dialog is open",
+    );
+    closeDialog(id, 3); // the dialog's own step finished: it's gone
+    assert.equal(
+      ((await within(p, 1_000)) as AgyDeliveryResult).delivered,
+      true,
+    );
+  });
+
+  it("agy's 'ready for input' closes the dialog too", async () => {
+    _primeAgyFlagForTesting(BIN, false);
+    const id = seedAgy("Ned");
+    prepareAgyInbound(id, BIN);
+    const { writes, pty } = fakePty();
+    attachAgyPty(id, pty);
+    noteAgyOsc9(id, AGY_OSC9_DIALOG);
+    const p = deliverToAgy(id, "x");
+    assert.equal(await within(p, 150), "pending");
+    assert.deepEqual(writes, []);
+    noteAgyOsc9(id, AGY_OSC9_READY);
+    assert.equal(
+      ((await within(p, 1_000)) as AgyDeliveryResult).delivered,
+      true,
+    );
   });
 
   it("agy never logging its port switches to the fallback, loudly", async () => {

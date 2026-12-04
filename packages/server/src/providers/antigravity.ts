@@ -21,7 +21,11 @@ import { join } from "node:path";
 import type { AgentProvider, ResolvedSpawnOptions } from "@autonomos/core";
 import { CHANNEL_SERVER_SCRIPT, STATUSLINE_SCRIPT } from "../scriptPaths.js";
 import { getSettings } from "../settings.js";
-import { agyInboundFlags, prepareAgyInbound } from "./agyInbound.js";
+import {
+  AGY_OSC9_DIALOG,
+  agyInboundFlags,
+  prepareAgyInbound,
+} from "./agyInbound.js";
 import { ensureAntigravityPlugin } from "./antigravityPlugin.js";
 import {
   buildBaseEnv,
@@ -135,11 +139,11 @@ export const antigravityProvider: AgentProvider = {
   // `notifications: true` it writes this OSC 9 instead (agy 1.5.23, raw PTY).
   osc9Events: [
     {
-      text: "Antigravity CLI needs tool confirmation",
+      text: AGY_OSC9_DIALOG,
       event: {
         hook_event_name: "Notification",
         notification_type: "permission_prompt",
-        message: "Antigravity CLI needs tool confirmation",
+        message: AGY_OSC9_DIALOG,
       },
     },
   ],

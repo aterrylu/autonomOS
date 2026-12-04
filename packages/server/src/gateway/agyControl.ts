@@ -36,6 +36,7 @@ import { sanitizeForPaste } from "../pasteSafety.js";
 import {
   type AgyDeliveryResult,
   type AgySession,
+  agyDialogOpen,
   agySessions as sessions,
 } from "../providers/agyInbound.js";
 import { withPtyInputSource } from "../ptyInputLog.js";
@@ -260,8 +261,12 @@ function switchToPaste(agentId: string, s: AgySession, why: string): void {
   );
 }
 
+/** Hold the paste if EITHER signal says a dialog is open: agy's own (OSC 9,
+ *  tracked per step) or the derived status. */
 function needsInput(agentId: string): boolean {
-  return getAgentState(agentId).status === "needs_input";
+  return (
+    agyDialogOpen(agentId) || getAgentState(agentId).status === "needs_input"
+  );
 }
 
 function attemptPaste(agentId: string, s: AgySession, text: string): Attempt {
