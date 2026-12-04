@@ -25450,6 +25450,30 @@ var MCP_INSTRUCTIONS = [
   "A `schedule://<name>` from_uri is NOT an agent \u2014 it names the scheduled task that fired the prompt. Schedules cannot receive replies: just do the task. To inspect or change that schedule, use get_schedule/update_schedule/delete_schedule with its name."
 ].join("\n");
 
+// packages/server/src/channel-server/createAgentBody.ts
+function createAgentRequestBody(args, callerName) {
+  return {
+    workingDirectory: args.workingDirectory,
+    name: args.name,
+    prompt: args.prompt,
+    // Raw CC/agent session id — the server's polymorphic resolver
+    // reattaches a managed record or adopts an external CC session.
+    resumeSessionId: args.resumeSessionId,
+    forkFromAgentId: args.forkFrom,
+    // Pass through, INCLUDING undefined. /api/agents owns the fallback so it
+    // can prefer a resumed agent's own record over it — do not substitute a
+    // default here.
+    permissionMode: args.permissionMode,
+    permission: args.permission,
+    appendSystemPrompt: args.systemPrompt,
+    template: args.template,
+    manager: args.manager ?? callerName,
+    project: args.project,
+    provider: args.provider,
+    envPreset: args.envPreset
+  };
+}
+
 // packages/server/src/channel-server/index.ts
 var SESSION_ID = process.env.AUTONOMOS_SESSION_ID;
 var SERVER_URL = process.env.AUTONOMOS_SERVER_URL;
@@ -25779,51 +25803,18 @@ mcp.setRequestHandler(CallToolRequestSchema, async (req) => {
       return { content: [{ type: "text", text: lines.join("\n") }] };
     }
     case "create_agent": {
-      const {
-        workingDirectory,
-        name: agentName,
-        systemPrompt,
-        prompt,
-        resumeSessionId,
-        forkFrom,
-        permissionMode,
-        permission,
-        template,
-        manager,
-        project,
-        provider,
-        envPreset
-      } = args;
-      const effectiveManager = manager ?? process.env.AUTONOMOS_AGENT_NAME;
-      if (!manager && effectiveManager) {
+      const a = args;
+      const callerName = process.env.AUTONOMOS_AGENT_NAME;
+      if (!a.manager && callerName) {
         process.stderr.write(
-          `autonomos-channel: auto-setting manager to "${effectiveManager}"
+          `autonomos-channel: auto-setting manager to "${callerName}"
 `
         );
       }
       try {
         return await serverFetch("/api/agents", {
           method: "POST",
-          body: JSON.stringify({
-            workingDirectory,
-            name: agentName,
-            prompt,
-            // Raw CC/agent session id — the server's polymorphic resolver
-            // reattaches a managed record or adopts an external CC session.
-            resumeSessionId,
-            forkFromAgentId: forkFrom,
-            // Pass through, INCLUDING undefined. /api/agents owns the
-            // fallback so it can prefer a resumed agent's own record over it —
-            // do not substitute a default here.
-            permissionMode,
-            permission,
-            appendSystemPrompt: systemPrompt,
-            template,
-            manager: effectiveManager,
-            project,
-            provider,
-            envPreset
-          })
+          body: JSON.stringify(createAgentRequestBody(a, callerName))
         });
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);

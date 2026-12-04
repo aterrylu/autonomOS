@@ -275,21 +275,36 @@ export function updateSettings(partial: Partial<AppSettings>): AppSettings {
 }
 
 /**
- * The default permission for a spawn on `runtime` that names none (ADR-115):
- * the operator's saved choice, else the built-in default. A saved value that
- * no longer parses (the CLI's vocabulary drifted, or a hand-edit) falls back
- * to the built-in default LOUDLY — never silently to something wider.
+ * The OPERATOR's saved default for `runtime` (Settings → Runtimes), or
+ * undefined when none is saved. A saved value that no longer parses (the CLI's
+ * vocabulary drifted, or a hand-edit) is ignored LOUDLY — the spawn then takes
+ * the built-in default, never something wider. Kept apart from the built-in
+ * default so a spawn can say which one it used (ADR-168).
  */
-export function runtimeDefaultPermission(
+export function operatorDefaultPermission(
   runtime: Provider,
   settings: AppSettings = getSettings(),
-): RuntimePermission {
+): RuntimePermission | undefined {
   const saved = settings.runtimeDefaults?.[runtime];
-  if (!saved) return defaultRuntimePermission(runtime);
+  if (!saved) return undefined;
   const parsed = parseRuntimePermission(runtime, saved);
   if (parsed.ok) return parsed.permission;
   console.warn(
     `[settings] Ignoring the saved ${runtime} default permission ${JSON.stringify(saved)}: ${parsed.error}. Using the built-in default.`,
   );
-  return defaultRuntimePermission(runtime);
+  return undefined;
+}
+
+/**
+ * The default permission for a spawn on `runtime` that names none (ADR-115):
+ * the operator's saved choice, else the built-in default.
+ */
+export function runtimeDefaultPermission(
+  runtime: Provider,
+  settings: AppSettings = getSettings(),
+): RuntimePermission {
+  return (
+    operatorDefaultPermission(runtime, settings) ??
+    defaultRuntimePermission(runtime)
+  );
 }

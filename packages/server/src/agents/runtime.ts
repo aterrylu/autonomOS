@@ -15,16 +15,19 @@ import {
   type Agent,
   type AgentProvider,
   DEFAULT_PERMISSION_MODE,
+  describePermissionSource,
   type ExitReason,
   formatPermission,
   legacyModeFor,
   legacyModeWasClamped,
   type PermissionMode,
+  type PermissionSource,
   type Provider,
   parseRuntimePermission,
   permissionFromLegacyMode,
   type ResolvedSpawnOptions,
   type RuntimePermission,
+  resolvePermission,
   type SidecarSpec,
   type SpawnOptions,
   samePermission,
@@ -56,7 +59,7 @@ import {
   getInternalSocketPath,
   getServerPort,
 } from "../serverState.js";
-import { getSettings, runtimeDefaultPermission } from "../settings.js";
+import { getSettings, operatorDefaultPermission } from "../settings.js";
 import { getTemplate } from "../templates.js";
 import { batchGetTitles } from "../titleCache.js";
 import {
@@ -848,6 +851,27 @@ export function templatePermissionFor(
 }
 
 /**
+ * The source half of a spawn's permission log line. A resume that kept its
+ * record names the record's ORIGINAL source when the record has one, so the
+ * log reads "its own record (from your default)" rather than a bare "record".
+ */
+export function permissionSourceLine(
+  decided: PermissionSource,
+  recorded: PermissionSource | undefined,
+  locked: boolean,
+): string {
+  const origin =
+    recorded === undefined
+      ? ""
+      : ` (from ${describePermissionSource(recorded)})`;
+  if (locked)
+    return `kept: the resumed conversation can't change it, source=record${origin}`;
+  if (decided === "record")
+    return `from ${describePermissionSource("record")}${origin}, source=record`;
+  return `from ${describePermissionSource(decided)}, source=${decided}`;
+}
+
+/**
  * A spawn failure that already knows its own HTTP status.
  *
  * Every throw site this PR ADDED uses this, so the route no longer has to infer
@@ -1164,14 +1188,30 @@ export async function spawnAgent(params: SpawnParams): Promise<SpawnResult> {
     params.templatePermissions,
     params.templatePermissionMode,
   );
+  const templateFromLegacy =
+    templatePermission !== undefined &&
+    params.templatePermissions?.[providerName] === undefined;
   // Falling back to the operator's default is where a changed default takes
   // effect — report an out-of-band change before any agent runs on it.
   if (explicitPermission === undefined && templatePermission === undefined)
     noteRuntimeDefaults();
-  const newRecordPermission =
-    explicitPermission ??
-    templatePermission ??
-    runtimeDefaultPermission(providerName);
+  // ADR-168: ONE resolver. These inputs are fixed for the whole spawn; the
+  // `record` input joins below, once a reattach knows its record.
+  const resolutionInput = {
+    runtime: providerName,
+    requested: explicitPermission && {
+      permission: explicitPermission,
+      legacy: explicitFromLegacy,
+    },
+    template: templatePermission && {
+      permission: templatePermission,
+      legacy: templateFromLegacy,
+    },
+    operatorDefault: operatorDefaultPermission(providerName),
+  };
+  // The setting a record that doesn't exist yet (fresh / fork / adopt) starts
+  // with. A fork is a NEW record: it never inherits its parent's permission.
+  const newRecord = resolvePermission(resolutionInput);
 
   /**
    * Build a NEW managed record for `id`. Shared by the adopt and fresh/fork
@@ -1190,7 +1230,8 @@ export async function spawnAgent(params: SpawnParams): Promise<SpawnResult> {
       workingDirectory: cwd,
       provider: providerName,
       providerSessionId: id,
-      permission: newRecordPermission,
+      permission: newRecord.permission,
+      permissionSource: newRecord.source,
       template: params.template,
       managerId: params.managerId ?? null,
       project: params.project,
@@ -1341,20 +1382,20 @@ export async function spawnAgent(params: SpawnParams): Promise<SpawnResult> {
     agent = buildNewAgent(providerSessionId);
   }
 
-  // ── The effective permission mode ────────────────────────────────
+  // ── The effective permission ─────────────────────────────────────
   //
-  // THE one place. Everything downstream — the provider argv, the reattach
-  // write-back — reads this, so the record and the running process cannot
-  // disagree about how much autonomy an agent has.
+  // THE one place (`resolvePermission`, ADR-168). Everything downstream — the
+  // provider argv, the reattach write-back, the source log — reads this, so the
+  // record and the running process cannot disagree about how much autonomy an
+  // agent has.
   //
-  // It resolves HERE, after `agent`, because the fallback is the agent's own
-  // record. That ordering is the whole correctness argument:
-  //   - explicit `params.permissionMode` wins (a caller asking for a mode gets
-  //     it, and the record follows — the divergence this PR fixes);
-  //   - otherwise the agent's mode stands. On a reattach that is the EXISTING
-  //     record, so a resume that says nothing about permissions changes
-  //     nothing. On fresh/fork/adopt it is `newRecordPermissionMode`, already
-  //     baked into the record just above.
+  // A reattach resolves HERE, after `agent`, because its fallback is the
+  // agent's own record. That ordering is the whole correctness argument:
+  //   - an explicit request wins (a caller asking for a setting gets it, and
+  //     the record follows);
+  //   - otherwise the record stands, so a resume that says nothing about
+  //     permissions changes nothing. Fresh/fork/adopt resolved above
+  //     (`newRecord`, already baked into the just-built record).
   //
   // Resolving before `agent` — collapsing `undefined` to the fallback up front,
   // which is what the callers used to do — silently DEMOTED a deliberately
@@ -1373,7 +1414,17 @@ export async function spawnAgent(params: SpawnParams): Promise<SpawnResult> {
           providerName,
           agent.permissionMode ?? DEFAULT_PERMISSION_MODE,
         );
-  let permission = explicitPermission ?? recordPermission;
+  // A reattach resolves against its record; fresh/fork/adopt already resolved
+  // (`newRecord`, baked into the just-built record).
+  const decided =
+    resolution === "reattach"
+      ? resolvePermission({ ...resolutionInput, record: recordPermission })
+      : newRecord;
+  let permission = decided.permission;
+  // The provenance the record keeps: a body-less resume keeps the record's
+  // OWN source (it was decided once, at spawn); anything else is new.
+  let permissionSource: PermissionSource | undefined =
+    decided.source === "record" ? agent.permissionSource : decided.source;
 
   // A resume that CHANGES autonomy is worth a line in the log either way. The
   // change is legitimate (the caller asked for it), but "this agent's autonomy
@@ -1627,6 +1678,8 @@ export async function spawnAgent(params: SpawnParams): Promise<SpawnResult> {
       `${agent.name} resumed with ${keeps}: a resumed ${provider.displayName} conversation keeps the permissions it started with, so ${wanted} was not applied. Spawn a fresh agent to use it.`,
     );
     permission = lock.effective;
+    // The request didn't apply: the record's own provenance stands.
+    permissionSource = agent.permissionSource;
     resolved.permission = lock.effective;
     resolved.permissionMode = legacyModeFor(lock.effective);
   }
@@ -1644,6 +1697,12 @@ export async function spawnAgent(params: SpawnParams): Promise<SpawnResult> {
       `${agent.name}: "${params.permissionMode}" isn't a ${provider.displayName} setting, so it runs ${formatPermission(permission)} — what "${params.permissionMode}" always ran there. Pass ${provider.displayName}'s own values to choose another.`,
     );
   }
+
+  // ADR-168: every spawn says what it runs and WHERE that came from — the
+  // line to grep when "why is this agent in manual?" comes up again.
+  console.log(
+    `[runtime] ${agent.name} (${agent.id.slice(0, 8)}): permission ${formatPermission(permission)} — ${permissionSourceLine(decided.source, permissionSource, lock.locked)}`,
+  );
 
   // One-time notice for a record migrated at load from a legacy mode this
   // runtime never had — the record now names what it actually ran.
@@ -1908,15 +1967,15 @@ export async function spawnAgent(params: SpawnParams): Promise<SpawnResult> {
   // Persist the agent record: reattaching an existing record → markRunning;
   // a freshly-built record (fresh spawn, fork, OR external adopt) → insertAgent.
   //
-  // `permissionMode` is written on the reattach path too, because the PTY above
-  // was launched with `resolved.permissionMode` — which a caller may have set
+  // `permission` is written on the reattach path too, because the PTY above
+  // was launched with the resolved `permission` — which a caller may have set
   // explicitly to something other than what the record holds. Omitting it here
   // is what let a resume run one mode while its record advertised another, for
   // the life of the process. The record now follows the process.
   //
   // Record-driven respawns (restart-all, /attach, startup resume, the crash
-  // net) pass the record's own mode in, so this write is a no-op for them —
-  // they cannot be elevated by it.
+  // net) pass NO permission (ADR-167), so they resolve to the record's own
+  // setting and this write is a no-op for them — they cannot re-level it.
   const persisted =
     resolution === "reattach"
       ? markRunning(agent.id, {
@@ -1924,6 +1983,7 @@ export async function spawnAgent(params: SpawnParams): Promise<SpawnResult> {
           providerSessionId,
           startedAt: Date.now(),
           permission,
+          permissionSource,
           // The migration notice is queued above; it's said once.
           permissionMigratedFrom: undefined,
           // The thread the PTY actually runs: unchanged on a normal resume,
@@ -2490,16 +2550,17 @@ async function respawnAgent(
     workingDirectory: a.workingDirectory,
     resumeAgentId: a.id,
     name: a.name,
-    // The record's canonical value only — never its legacy projection, which
-    // spawnAgent would read as a caller's explicit choice.
-    permission: a.permission,
+    // NO permission (ADR-167/168): a reattach resolves to the record spawnAgent
+    // re-reads itself. Passing the record's value back made it an EXPLICIT
+    // request, which overwrote the record's provenance (`permissionSource`)
+    // with "explicit" on every restart — the guard matrix caught it.
     appendSystemPrompt: tmpl?.systemPrompt,
     template: a.template,
     managerId: a.managerId,
     project: a.project,
     provider: a.provider,
     // Re-apply the record's env preset so a model override survives a restart /
-    // crash-net respawn (ADR-067), same as permissionMode above.
+    // crash-net respawn (ADR-067).
     envPreset: a.envPreset,
   });
 }
