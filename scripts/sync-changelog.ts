@@ -33,6 +33,16 @@ import { pathToFileURL } from "node:url";
 const REPO = "aterrylu/autonomOS";
 const ANCHOR = "<!-- changeset-insert-anchor -->";
 
+/**
+ * How a retroactive changeset names the PR it documents: changelog-github's
+ * metadata override, read from the frontmatter key `_` (@changesets/cli 3 +
+ * changelog-github 2). The pre-2.0 form, a `pr: NNN` line in the SUMMARY, is
+ * no longer read: the entry is attributed to the PR that added the file and
+ * "pr: NNN" is published as body text. Shared by the collapse error and its
+ * test, which parses it with the installed changesets parser.
+ */
+export const RETROACTIVE_PR_FRONTMATTER = `---\n_:\n  pr: NNN\n"@autonomos/server": patch\n---`;
+
 export type Severity = "Major" | "Minor" | "Patch";
 const SEVERITY_ORDER: Severity[] = ["Major", "Minor", "Patch"];
 const SEVERITY_RANK: Record<Severity, number> = { Major: 3, Minor: 2, Patch: 1 };
@@ -81,12 +91,13 @@ export function extractVersionBlock(
  * that ADDED the changeset file, so a changeset written after the fact (in a
  * different PR) gets the wrong PR number — and N of them added together all get
  * the SAME number, which dedupeEntries() then collapses to one line. The remedy
- * is changelog-github's own NATIVE override, no custom parsing here: a line
- * `pr: NNN` anywhere in the changeset summary makes it resolve the named PR's
- * real link/sha/author and strip the line (verified in
- * @changesets/changelog-github 0.5.2) — so by the time this parser reads the
- * CHANGELOG, a correctly-marked retroactive entry is indistinguishable from a
- * native one. findCollapses() below is the detector for the UNMARKED case.
+ * is changelog-github's own NATIVE override, no custom parsing here: `pr: NNN`
+ * under the frontmatter key `_` (RETROACTIVE_PR_FRONTMATTER) makes it resolve
+ * the named PR's real link/sha/author (verified against @changesets/cli 3.1 +
+ * changelog-github 2.0; the 0.5.x summary-line form is no longer read) — so by
+ * the time this parser reads the CHANGELOG, a correctly-marked retroactive
+ * entry is indistinguishable from a native one. findCollapses() below is the
+ * detector for the UNMARKED case.
  */
 export function parseEntries(block: string): ReleaseEntry[] {
   const entries: ReleaseEntry[] = [];
@@ -439,8 +450,8 @@ function main(): void {
   // changeset to the commit that ADDED it — v0.5.0's catch-up PR collapsed 5
   // changesets into 1 line this way) FAILS the version run: this PR's own
   // thesis is that a warning demonstrably doesn't prevent it. The remedy in
-  // the message is changelog-github's NATIVE summary override (`pr: NNN` on
-  // its own line), not anything parsed here. Thresholds + override rationale
+  // the message is changelog-github's NATIVE override (`pr: NNN` under the
+  // frontmatter key `_`), not anything parsed here. Thresholds + override rationale
   // live in collapseDecision's docblock and the collapse-guard ADR.
   const acceptCollapse = process.env.SYNC_CHANGELOG_ACCEPT_COLLAPSE === "1";
   let fatalCollapse = false;
@@ -452,9 +463,10 @@ function main(): void {
         `[sync-changelog] v${version}: ${bodies.length} DISTINCT changesets all resolve to ` +
         `${key} and will collapse to ONE changelog line — this is the retroactive-changeset ` +
         `signature (all attributed to the PR that added them). ${bodies.length - 1} documented ` +
-        `change(s) would be DROPPED from the release. Fix: put a 'pr: NNN' line in each ` +
-        `retroactive changeset's summary (changelog-github's native override) naming the PR ` +
-        `it documents:\n${detail}`;
+        `change(s) would be DROPPED from the release. Fix: in each retroactive changeset, ` +
+        `name the PR it documents in the FRONTMATTER (changelog-github's native override; ` +
+        `a 'pr: NNN' line in the summary is no longer read):\n${RETROACTIVE_PR_FRONTMATTER}\n` +
+        `Changesets that collapsed:\n${detail}`;
       if (decision === "fail") {
         fatalCollapse = true;
         console.error(

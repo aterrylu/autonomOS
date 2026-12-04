@@ -47,7 +47,7 @@ async function seedPersisted(page: Page, state: Record<string, unknown>) {
 }
 
 /** A hand-authored two-group dockview layout: [Dispatcher | Researcher].
- *  Shape mirrors api.toJSON() (SerializedDockview) for dockview-core 7. */
+ *  Shape mirrors api.toJSON() (SerializedDockview) for dockview-core 7 and 8 (v8 only adds an optional `pinned`). */
 function twoPaneWorkspace() {
   const panel = (id: string) => ({
     id,

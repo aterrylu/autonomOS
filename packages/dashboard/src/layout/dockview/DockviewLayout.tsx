@@ -31,7 +31,7 @@ const POSITION_TO_DIRECTION = {
 } as const;
 
 /**
- * dockview v7 selects its palette via the `theme` prop (a DockviewTheme whose
+ * dockview (v7 and v8) selects its palette via the `theme` prop (a DockviewTheme whose
  * `className` carries the `--dv-*` variable values). With no theme it defaults
  * to `abyss` — a blue-tinted palette. We instead use `dockview-theme-dark` for
  * structure plus our own `autonomos-vars` class (defined in the CSS file) which

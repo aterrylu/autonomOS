@@ -1,0 +1,19 @@
+{
+  // Type-check core, server and cli from SOURCE, as one program, for
+  // `make check`. tsx runs them without checking types, so this is their only
+  // type-check. Deliberately no project references: with references, `tsc -p`
+  // reads a referenced package from its built dist/*.d.ts, which a clean
+  // checkout (CI) doesn't have (TS6305) and a dev box may have STALE. `--build`
+  // would fix that by emitting into packages/*/dist, and references refuse
+  // --noEmit (TS6310). Here `@autonomos/core` resolves to core's src (its
+  // `main`), so every type is current and nothing is written.
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "composite": false,
+    "declaration": false,
+    "declarationMap": false,
+    "types": ["node"]
+  },
+  "include": ["../core/src", "src", "../cli/src"]
+}

@@ -26,8 +26,10 @@ import type { TerminalBackend } from "./types";
  * calls so the tests can assert they DIDN'T happen.
  */
 
-// document.hasFocus(), controllable per test. Default false, like jsdom's own:
-// most suites count exact socket sends and must not gain the focused-only
+// document.hasFocus(), controllable per test. Default false, which jsdom no
+// longer provides (from 31 it always returns true for a top-level document;
+// through 30 it was false until something was focused), hence the spy: most
+// suites count exact socket sends and must not gain the focused-only
 // reconnect nudge. A fit waits for focus (#125: only the focused window
 // drives the PTY's size), so a test that needs a fit to apply sets this.
 let windowFocused = false;

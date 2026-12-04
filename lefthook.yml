@@ -4,6 +4,15 @@
 # without passing first. This encodes the "run CI before push" discipline as
 # enforcement rather than memory. Genuine emergency bypass: `git push --no-verify`.
 
+# Every worktree shares ONE .git/hooks. Left to itself, `lefthook install` (run
+# by every `bun install`) writes the ABSOLUTE path of the installing worktree's
+# binary into those hooks, so every worktree ran whichever one installed last.
+# Naming the binary relative to the worktree root (where git runs hooks) makes
+# each worktree run its own, and a worktree with no node_modules fails the hook
+# (exit 127) instead of skipping it with exit 0. Pinned by
+# scripts/lefthook-hooks.test.ts.
+lefthook: node_modules/.bin/lefthook
+
 pre-commit:
   parallel: true
   commands:
