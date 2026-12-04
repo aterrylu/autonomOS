@@ -182,7 +182,7 @@ export const RESERVED_ENV_KEYS = new Set([
   "AUTONOMOS_AGENT_NAME",
   "AUTONOMOS_AGENT_TOKEN",
   "AUTONOMOS_CONFIG_DIR",
-  // Antigravity CLI (ADR-167): the plugin gate, and the script its MCP
+  // Antigravity CLI (ADR-168): the plugin gate, and the script its MCP
   // launcher runs with node. Overriding either would let a preset run code
   // or forge another agent's plugin gate.
   "AUTONOMOS_AGY_SESSION",

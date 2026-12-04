@@ -1,7 +1,7 @@
 /**
  * Which hook events belong to an agent, for runtimes whose hooks are global
  * and whose conversation id is only learned after spawn (Antigravity CLI,
- * ADR-167).
+ * ADR-168).
  *
  * agy has no flag to preset a conversation id, and its hooks come from one
  * global plugin, so two hazards need a filter (both measured on agy 1.5.23):

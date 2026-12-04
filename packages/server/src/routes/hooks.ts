@@ -811,7 +811,7 @@ hooksIngestRouter.post("/:sessionId", async (c) => {
   } else {
     const provider = getProvider(agent.provider ?? "claude-code");
     // Global hooks + a conversation id learned after spawn (Antigravity CLI):
-    // keep only the agent's own conversation (ADR-167).
+    // keep only the agent's own conversation (ADR-168).
     if (provider.conversationOf) {
       const conv = provider.conversationOf(rawBody);
       const decision = bindConversation({

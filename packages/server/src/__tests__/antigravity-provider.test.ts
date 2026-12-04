@@ -2,7 +2,7 @@
 import "./helpers/isolated-home-first.js";
 
 /**
- * Antigravity CLI provider (ADR-167). Everything agy-specific that can be
+ * Antigravity CLI provider (ADR-168). Everything agy-specific that can be
  * checked without agy: the global plugin's gate and its silence, install
  * idempotence and ownership, conversation binding, the hook vocabulary, the
  * `--settings` argv, the resume pre-flight and the OSC 9 scanner.

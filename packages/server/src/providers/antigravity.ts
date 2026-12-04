@@ -1,6 +1,6 @@
 /**
  * Antigravity CLI provider (`agy`, Google's successor to Gemini CLI for
- * individual accounts). ADR-167. Everything below was measured on agy 1.5.23.
+ * individual accounts). ADR-168. Everything below was measured on agy 1.5.23.
  *
  * How it differs from gemini-cli:
  * - Hooks + MCP come from ONE global plugin in the user's agy config

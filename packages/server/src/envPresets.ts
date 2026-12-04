@@ -227,7 +227,7 @@ export const PRESET_ALLOWED_ENV_KEYS: ReadonlySet<string> = new Set([
   // ── Antigravity CLI (antigravity.google/docs/install: Gemini API key and
   //    Application Default Credentials). GEMINI_API_KEY and
   //    GOOGLE_GEMINI_BASE_URL are above; a preset's GEMINI_API_KEY also turns
-  //    on agy's API-key provider for that agent (ADR-167). ──
+  //    on agy's API-key provider for that agent (ADR-168). ──
   "AGY_ADC_AUTH",
   "GOOGLE_CLOUD_QUOTA_PROJECT",
   // ── Network: proxy, CA trust and client certificates (an explicit

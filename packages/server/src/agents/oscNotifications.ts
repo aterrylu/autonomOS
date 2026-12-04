@@ -1,6 +1,6 @@
 /**
  * Read OSC 9 desktop notifications (`ESC ] 9 ; <text> BEL|ST`) out of a
- * PTY's output stream (ADR-167).
+ * PTY's output stream (ADR-168).
  *
  * Antigravity CLI fires no hook while an approval dialog is open, and its
  * statusline keeps saying `tool_use`. With `notifications: true` it writes

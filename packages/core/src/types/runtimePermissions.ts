@@ -77,7 +77,7 @@ export interface RuntimePermissionCheck {
   /** Set when the probe itself failed (binary missing, timeout, …). */
   error?: string;
   /** Non-permission flags a runtime depends on (Antigravity CLI's hidden
-   *  `--csrf_token`, ADR-167): null = couldn't tell. */
+   *  `--csrf_token`, ADR-168): null = couldn't tell. */
   flags?: { flag: string; accepted: boolean | null; dependsOnIt: string }[];
 }
 
@@ -256,7 +256,7 @@ export const RUNTIME_PERMISSIONS: Readonly<
   },
   // Antigravity CLI (agy). Both axes are settings.json keys, applied per
   // process through `--settings` (never saved). Descriptions are agy's own docs
-  // (/docs/cli/modes, /docs/settings). ADR-167.
+  // (/docs/cli/modes, /docs/settings). ADR-168.
   antigravity: {
     runtime: "antigravity",
     verifiedOn: "1.5.23",

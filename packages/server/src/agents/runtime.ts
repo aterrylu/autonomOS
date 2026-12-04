@@ -148,7 +148,7 @@ const OUTPUT_BUFFER_LIMIT = 1024 * 1024; // 1MB scrollback per attachment
  */
 export function redactArgForLog(a: string): string {
   if (a.startsWith('{"hooks"')) return '{"hooks":...}';
-  // Antigravity CLI's per-spawn inbound token (ADR-167).
+  // Antigravity CLI's per-spawn inbound token (ADR-168).
   if (a.startsWith("--csrf_token=")) return "--csrf_token=…";
   if (a.startsWith('{"mcpServers"')) return '{"mcpServers":...}';
   return a.replace(/(AUTONOMOS_(?:AGENT_)?TOKEN=)("?)[^"\s]+("?)/g, "$1$2…$3");
@@ -1527,7 +1527,7 @@ export async function spawnAgent(params: SpawnParams): Promise<SpawnResult> {
   const pendingNotices: string[] = [];
 
   // An integration living in the user's own CLI config (Antigravity CLI's
-  // global plugin, ADR-167): installed or checked on every spawn, reported
+  // global plugin, ADR-168): installed or checked on every spawn, reported
   // once when it changes. A failure never blocks the spawn; the agent runs,
   // only without status and autonomOS tools, and the operator is told.
   if (provider.prepareIntegration) {
@@ -2001,7 +2001,7 @@ export async function spawnAgent(params: SpawnParams): Promise<SpawnResult> {
   }
 
   // OSC 9 notifications that mean something no hook reports (Antigravity
-  // CLI's "needs tool confirmation", ADR-167): fed through the same ingest as
+  // CLI's "needs tool confirmation", ADR-168): fed through the same ingest as
   // a hook event, for the life of the PTY.
   const osc9Events = provider.osc9Events;
   if (osc9Events?.length) {
