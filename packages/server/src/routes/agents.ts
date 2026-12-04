@@ -557,7 +557,7 @@ agentsRouter.patch("/:id", async (c) => {
     patch: { name: result.name },
     version: result.version,
   });
-  return c.json(result);
+  return c.json(enrichAgent(result));
 });
 
 // ── Set manager ────────────────────────────────────────────────────
@@ -606,7 +606,7 @@ agentsRouter.post("/:id/manager", async (c) => {
     managerId: result.managerId,
     version: result.version,
   });
-  return c.json(result);
+  return c.json(enrichAgent(result));
 });
 
 // ── Attach (resume) ────────────────────────────────────────────────
@@ -674,7 +674,7 @@ agentsRouter.post("/:id/restart", async (c) => {
   const agent = resolveAgent(param) ?? getAgentByProviderSessionId(param);
   if (!agent) return c.json({ error: `Agent "${param}" not found` }, 404);
   try {
-    return c.json(await restartAgent(agent.id));
+    return c.json(enrichAgent(await restartAgent(agent.id)));
   } catch (err) {
     if (err instanceof ControlPlaneNotReadyError) throw err;
     const message = err instanceof Error ? err.message : "Unknown error";
