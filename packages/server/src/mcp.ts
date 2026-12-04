@@ -3,6 +3,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { isInitializeRequest } from "@modelcontextprotocol/sdk/types.js";
+import { enrichAgent } from "./agents/enrich.js";
 import {
   parsePermissionInput,
   parseTemplatePermissions,
@@ -198,7 +199,10 @@ function createMcpServer(): McpServer {
         });
         return {
           content: [
-            { type: "text", text: JSON.stringify(result.agent, null, 2) },
+            {
+              type: "text",
+              text: JSON.stringify(enrichAgent(result.agent), null, 2),
+            },
           ],
         };
       } catch (err) {

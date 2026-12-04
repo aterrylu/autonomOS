@@ -506,3 +506,47 @@ describe("a resumed conversation that runs something else corrects the record â€
     assertOutcome("corrected resume", "dontAsk", "record", undefined);
   });
 });
+
+describe("spawn responses carry the derived permissionMode (enrichAgent at every response, nox #599)", () => {
+  it("POST /api/agents, MCP create_agent and /attach all return it", async () => {
+    const posted = await agentsRouter.request("/", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        workingDirectory: cwd,
+        provider: "claude-code",
+        permission: "bypassPermissions",
+      }),
+    });
+    assert.equal(posted.status, 201, await posted.clone().text());
+    const p = (await posted.json()) as { id: UUID; permissionMode?: string };
+    ids.push(p.id);
+    assert.equal(p.permissionMode, "bypass", "POST response");
+
+    const r = (await mcp.callTool({
+      name: "create_agent",
+      arguments: {
+        workingDirectory: cwd,
+        provider: "claude-code",
+        permission: "bypassPermissions",
+      },
+    })) as { content: Array<{ text: string }> };
+    const m = JSON.parse(r.content[0].text) as {
+      id: UUID;
+      permissionMode?: string;
+    };
+    ids.push(m.id);
+    assert.equal(m.permissionMode, "bypass", "MCP create_agent result");
+
+    const exited = seed("bypassPermissions", "explicit");
+    const att = await agentsRouter.request(`/${exited}/attach`, {
+      method: "POST",
+    });
+    assert.equal(att.status, 200, await att.clone().text());
+    assert.equal(
+      ((await att.json()) as { permissionMode?: string }).permissionMode,
+      "bypass",
+      "/attach response",
+    );
+  });
+});

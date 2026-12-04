@@ -474,7 +474,7 @@ agentsRouter.post("/", async (c) => {
       // keep the resumed agent's existing preset.
       envPreset: body.envPreset,
     });
-    return c.json(result.agent, 201);
+    return c.json(enrichAgent(result.agent), 201);
   } catch (err) {
     // Let the boot-window case reach onError, which owns the 503 + Retry-After
     // shape. Re-throwing rather than duplicating that response here keeps one
@@ -639,7 +639,7 @@ agentsRouter.post("/:id/attach", async (c) => {
       // so this is the record's own value — cannot re-level the agent.
       envPreset: agent.envPreset,
     });
-    return c.json(result.agent);
+    return c.json(enrichAgent(result.agent));
   } catch (err) {
     // ADR-055: the boot-window case must reach onError (retryable 503) rather
     // than fall into the classifier below, which would map it to a generic
