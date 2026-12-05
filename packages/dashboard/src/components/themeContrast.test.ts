@@ -80,41 +80,41 @@ describe("Daylight text contrast (Terry: 'the words look so faint')", () => {
   });
 });
 
-describe.each([
-  "midnight",
-  "void",
-] as const)("%s text contrast (same standard as Daylight)", (t) => {
-  const { bg, fg, statusFg } = THEMES[t].page;
+describe.each(["midnight", "void"] as const)(
+  "%s text contrast (same standard as Daylight)",
+  (t) => {
+    const { bg, fg, statusFg } = THEMES[t].page;
 
-  it("muted text (statusFg) meets WCAG AA unfaded", () => {
-    expect(contrast(statusFg, bg)).toBeGreaterThanOrEqual(4.5);
-  });
+    it("muted text (statusFg) meets WCAG AA unfaded", () => {
+      expect(contrast(statusFg, bg)).toBeGreaterThanOrEqual(4.5);
+    });
 
-  it("primary text is comfortably high contrast", () => {
-    expect(contrast(fg, bg)).toBeGreaterThanOrEqual(7);
-  });
+    it("primary text is comfortably high contrast", () => {
+      expect(contrast(fg, bg)).toBeGreaterThanOrEqual(7);
+    });
 
-  it("recency-faded timestamps stay legible (>= 3:1) at every faded bucket", () => {
-    for (const b of FADED) {
-      expect(
-        contrast(statusFg, bg, RECENCY_OPACITY_DARK[b]),
-        `timestamp @ ${b}`,
-      ).toBeGreaterThanOrEqual(3);
-    }
-  });
+    it("recency-faded timestamps stay legible (>= 3:1) at every faded bucket", () => {
+      for (const b of FADED) {
+        expect(
+          contrast(statusFg, bg, RECENCY_OPACITY_DARK[b]),
+          `timestamp @ ${b}`,
+        ).toBeGreaterThanOrEqual(3);
+      }
+    });
 
-  it("the recency-faded Idle label stays legible (>= 3:1) at every faded bucket", () => {
-    for (const b of FADED) {
-      expect(
-        contrast(STATUS_COLORS_DARK.ready, bg, RECENCY_OPACITY_DARK[b]),
-        `Idle label @ ${b}`,
-      ).toBeGreaterThanOrEqual(3);
-    }
-  });
+    it("the recency-faded Idle label stays legible (>= 3:1) at every faded bucket", () => {
+      for (const b of FADED) {
+        expect(
+          contrast(STATUS_COLORS_DARK.ready, bg, RECENCY_OPACITY_DARK[b]),
+          `Idle label @ ${b}`,
+        ).toBeGreaterThanOrEqual(3);
+      }
+    });
 
-  it("unfaded status labels meet AA", () => {
-    for (const [k, c] of Object.entries(STATUS_COLORS_DARK)) {
-      expect(contrast(c, bg), k).toBeGreaterThanOrEqual(4.5);
-    }
-  });
-});
+    it("unfaded status labels meet AA", () => {
+      for (const [k, c] of Object.entries(STATUS_COLORS_DARK)) {
+        expect(contrast(c, bg), k).toBeGreaterThanOrEqual(4.5);
+      }
+    });
+  },
+);

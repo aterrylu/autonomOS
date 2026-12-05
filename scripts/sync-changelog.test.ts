@@ -9,6 +9,7 @@
 
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import parseChangeset from "@changesets/parse";
 import {
   collapseDecision,
   dedupeEntries,
@@ -17,6 +18,7 @@ import {
   guardDecision,
   isNonEmptyChangeset,
   parseEntries,
+  RETROACTIVE_PR_FRONTMATTER,
   renderSection,
   titleFromSubject,
 } from "./sync-changelog.ts";
@@ -297,5 +299,28 @@ describe("guardDecision", () => {
   });
   it("ok on an empty section when nothing was consumed", () => {
     assert.equal(guardDecision("", 0), "ok");
+  });
+});
+
+// The collapse guard's error tells the operator how to mark a retroactive
+// changeset. changelog-github 2 + @changesets/cli 3 read that override ONLY
+// from the frontmatter key `_`; the 0.5.x summary-line form `pr: NNN` is now
+// misattributed and published as body text (measured against the GitHub API
+// when the bump landed). Parse the exact remedy we print with the installed
+// changesets parser, so a future parser change fails here and not in a release.
+describe("the retroactive-changeset remedy parses as a PR override", () => {
+  const remedy = (pr: number) =>
+    `${RETROACTIVE_PR_FRONTMATTER.replace("NNN", String(pr))}\n\nRetroactive entry\n`;
+
+  it("the printed frontmatter yields metadata.pr and keeps the release", () => {
+    const cs = parseChangeset(remedy(577));
+    assert.deepEqual(cs.metadata, { pr: 577 });
+    assert.deepEqual(cs.releases, [{ name: "@autonomos/server", type: "patch" }]);
+    assert.equal(cs.summary, "Retroactive entry");
+  });
+
+  it("the old summary-line form is NOT an override (why the remedy moved)", () => {
+    const cs = parseChangeset(`---\n"@autonomos/server": patch\n---\n\nRetroactive entry\npr: 577\n`);
+    assert.equal(cs.metadata, undefined);
   });
 });

@@ -1,7 +1,7 @@
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import { defineConfig } from "vite";
-import { precompress } from "./vite-plugins/precompress";
+import { precompress } from "./vite-plugins/precompress.ts";
 
 const apiPort = process.env.VITE_API_PORT || "3101";
 // 127.0.0.1, not "localhost": the dev API server binds loopback IPv4 only

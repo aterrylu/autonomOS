@@ -96,10 +96,10 @@ export function precompress(): Plugin {
     configResolved(config) {
       outDir = resolve(config.root, config.build.outDir);
     },
-    // writeBundle, NOT closeBundle: Rollup also calls closeBundle when the
-    // build FAILED, and an error thrown there (e.g. no dist/ on a fresh clone)
-    // replaced the real build error. writeBundle only runs after a successful
-    // write.
+    // writeBundle, NOT closeBundle: closeBundle also runs when the build
+    // FAILED (seen under Rollup, Vite <= 7), and an error thrown there (e.g. no
+    // dist/ on a fresh clone) replaced the real build error. writeBundle only
+    // runs after a successful write, under Rollup and Rolldown alike.
     writeBundle() {
       const results = precompressDir(outDir);
       const kb = (n: number) => `${(n / 1024).toFixed(0)}KB`;

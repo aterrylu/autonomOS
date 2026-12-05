@@ -1,8 +1,10 @@
 {
-  "$schema": "https://unpkg.com/@changesets/config@3.1.1/schema.json",
+  "$schema": "https://unpkg.com/@changesets/config@4.1.0/schema.json",
   "changelog": [
     "@changesets/changelog-github",
-    { "repo": "aterrylu/autonomOS" }
+    {
+      "repo": "aterrylu/autonomOS"
+    }
   ],
   "commit": false,
   "fixed": [
@@ -18,5 +20,9 @@
   "baseBranch": "main",
   "updateInternalDependencies": "patch",
   "ignore": [],
-  "privatePackages": { "version": true, "tag": false }
+  "privatePackages": {
+    "version": true,
+    "tag": false
+  },
+  "format": false
 }
