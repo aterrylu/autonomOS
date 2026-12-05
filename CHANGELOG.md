@@ -11,6 +11,23 @@ that predates the changesets pipeline.
 
 <!-- changeset-insert-anchor -->
 
+## [0.10.0] — 2026-12-05
+
+### Minor Changes
+
+- [#601](https://github.com/aterrylu/autonomOS/pull/601) `5c23b06` — feat(permissions): agents can't start anything wider than the operator's default (ADR-169)
+
+### Patch Changes
+
+- [#591](https://github.com/aterrylu/autonomOS/pull/591) `bad591c` — fix(install): installer one-liners pipe to bash, not sh, with a CI guard
+- [#593](https://github.com/aterrylu/autonomOS/pull/593) `ec301ba` — chore(deps): every dependency to latest, majors included (absorbs #529)
+- [#595](https://github.com/aterrylu/autonomOS/pull/595) `a024d24` — fix(dashboard): terminal copy no longer pastes stale content (OSC 52, ADR-166)
+- [#596](https://github.com/aterrylu/autonomOS/pull/596) `bb796c3` — fix(permissions): Resume keeps a Claude Code auto agent in auto; the legacy permissionMode stops reporting ask (ADR-167)
+- [#598](https://github.com/aterrylu/autonomOS/pull/598) `15a2369` — refactor(permissions): one resolver decides every agent's permission and records its source (ADR-168)
+- [#599](https://github.com/aterrylu/autonomOS/pull/599) `9e4e569` — refactor(permissions): permission is the one stored shape; a template's legacy mode no longer decides (ADR-168 Q1)
+- [#600](https://github.com/aterrylu/autonomOS/pull/600) `a57c9e7` — feat(permissions): show which rule chose an agent's permission (ADR-168 PR C)
+
+
 ## [0.9.0] — 2026-11-29
 
 ### Minor Changes
