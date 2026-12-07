@@ -42,7 +42,7 @@ const PAID_BODY: CodexUsageRaw = {
   ],
 };
 
-/** Terry's REAL /wham/usage shape on the 2026 "Pro 5x" plan (plan_type
+/** Terry's REAL /wham/usage shape on the 2026 $100 Pro plan (plan_type
  *  `prolite`), captured read-only 2026-09-12 with numbers zeroed for the
  *  fixture: the headline is WEEKLY-ONLY (no 5h secondary), Spark carries its
  *  own 5h+7d pair, gpt-reserve a 7d only, and the credit balance is a STRING. */
@@ -91,7 +91,7 @@ const PROLITE_BODY: CodexUsageRaw = {
   ],
 };
 
-describe("codex usageApi — Pro 5x (prolite) plan shape", () => {
+describe("codex usageApi — prolite plan shape", () => {
   it("maps the weekly-only headline, both named lanes with CLI labels, and the string balance", () => {
     const mapped = mapCodexUsage(PROLITE_BODY);
     assert.equal(mapped.planType, "prolite");
