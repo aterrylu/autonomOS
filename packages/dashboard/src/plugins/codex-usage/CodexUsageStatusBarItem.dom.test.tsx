@@ -78,7 +78,7 @@ describe("CodexUsageStatusBarItem", () => {
   });
 
   it("surfaces a named lane in the bar by its display name when it exceeds the headline", async () => {
-    // Pro 5x shape: weekly-only headline; Luna Reserve hotter than it.
+    // Pro Lite (prolite) shape: weekly-only headline; Luna Reserve hotter than it.
     stubUsage({
       ...liveData,
       secondary: null,

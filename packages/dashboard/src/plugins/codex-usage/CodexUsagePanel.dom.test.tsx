@@ -47,11 +47,13 @@ function renderPanel(data: CodexUsageData) {
   return render(<CodexUsagePanel data={data} onClose={() => {}} />);
 }
 
-describe("CodexUsagePanel — Pro 5x plan", () => {
+describe("CodexUsagePanel — Pro Lite (prolite) plan", () => {
   it("shows the marketing plan name and the Codex-CLI labels with explainers", () => {
     const { container, getByText, getAllByTestId } = renderPanel(proliteData);
-    expect(getByText("Pro 5x")).toBeTruthy();
+    expect(getByText("Pro Lite")).toBeTruthy();
     expect(container.textContent).not.toContain("Prolite");
+    // No inferred multiplier: the endpoint never reports one (codexbar #5206).
+    expect(container.textContent).not.toContain("Pro 5x");
     expect(getAllByTestId("codex-named-limit")).toHaveLength(2);
     expect(getByText("GPT-5.3-Codex-Spark")).toBeTruthy();
     expect(getByText("Luna Reserve")).toBeTruthy();

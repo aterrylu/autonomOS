@@ -1,8 +1,8 @@
 /**
  * Display names for Codex `additional_rate_limits` entries.
  *
- * The usage endpoint names each extra lane with an internal id — on the Pro 5x
- * plan that is `GPT-5.3-Codex-Spark` and `gpt-reserve`. The Codex CLI's own
+ * The usage endpoint names each extra lane with an internal id — on the
+ * `prolite` plan that is `GPT-5.3-Codex-Spark` and `gpt-reserve`. The Codex CLI's own
  * `/status` relabels `gpt-reserve` to "Luna Reserve" (codex-rs/tui/src/
  * model_catalog.rs) and shows Spark under its model name; we match the CLI so
  * the dashboard says the same words the user sees inside `codex`.

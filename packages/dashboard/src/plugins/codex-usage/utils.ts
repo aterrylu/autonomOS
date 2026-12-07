@@ -39,14 +39,18 @@ export function windowTitle(windowMinutes: number): string {
   return "Monthly"; // 30d+
 }
 
-/** ChatGPT plan ids whose marketing name isn't derivable from the id. Ported
- *  from codexbar (CodexPlanFormatting.swift): the $200 tier is "Pro 20x", the
- *  $100 tier (`prolite`) is "Pro 5x". Keyed by the id with separators stripped,
- *  so every spelling of one plan (`prolite` / `pro_lite` / `pro-lite`) is one
- *  row here rather than three that can drift apart. */
+/** Bare ChatGPT plan ids the generic formatter would mangle ("prolite" →
+ *  "Prolite"). Mirrors codexbar (CodexPlanFormatting.swift, #5206): OpenAI's
+ *  Pro lineup is now Pro 100 / Pro 200 / Pro 500, but the usage endpoint still
+ *  reports only `prolite` / `pro`, so the pill shows those ids as "Pro Lite" /
+ *  "Pro" and never infers a quota multiplier (the old "Pro 5x" / "Pro 20x"
+ *  names stopped being true when OpenAI doubled the Pro 100 tier's Work and
+ *  Codex allowance: help.openai.com "About ChatGPT Pro tiers").
+ *  Keyed by the id with separators stripped, so every spelling of one plan
+ *  (`prolite` / `pro_lite` / `pro-lite`) is one row here. */
 const PLAN_DISPLAY_NAMES: Record<string, string> = {
-  pro: "Pro 20x",
-  prolite: "Pro 5x",
+  pro: "Pro",
+  prolite: "Pro Lite",
 };
 
 /** Plan-id words spelled in caps ("k12" → "K12", "gpt" → "GPT"). Mirrors the
@@ -67,17 +71,26 @@ export function formatPlan(plan?: string | null): string | null {
   // Own-property check: a plain-object index would hand back `constructor`
   // (a function) or `__proto__` (an object) for an adversarial plan id.
   if (Object.hasOwn(PLAN_DISPLAY_NAMES, key)) return PLAN_DISPLAY_NAMES[key];
-  const words = raw.split(/[-_\s]+/).filter(Boolean);
-  if (words.length === 0) return raw;
-  // Same joining rule as the server's prettifyLimitName: a version token
-  // stays attached to its prefix ("gpt-5" → "GPT-5", not "GPT 5").
-  return words
-    .map((w) => {
-      const lower = w.toLowerCase();
-      if (PLAN_UPPERCASE_WORDS.has(lower)) return lower.toUpperCase();
-      return w.charAt(0).toUpperCase() + w.slice(1);
-    })
-    .reduce((acc, w, i) =>
-      i === 0 ? w : /^\d/.test(w) ? `${acc}-${w}` : `${acc} ${w}`,
-    );
+  // Split KEEPING each separator: whether a digit word joins with "-" depends
+  // on what separated it in the id, not just on the word.
+  const parts = raw.split(/([-_\s]+)/);
+  let out = "";
+  for (let i = 0; i < parts.length; i += 2) {
+    const w = parts[i];
+    if (!w) continue;
+    const lower = w.toLowerCase();
+    const word = PLAN_UPPERCASE_WORDS.has(lower)
+      ? lower.toUpperCase()
+      : w.charAt(0).toUpperCase() + w.slice(1);
+    if (!out) {
+      out = word;
+      continue;
+    }
+    // Same joining rule as the server's prettifyLimitName for ids: a version
+    // token stays attached to its prefix ("gpt-5" → "GPT-5"). An already
+    // readable label keeps its space ("Pro 100" stays "Pro 100").
+    const sep = parts[i - 1] ?? "";
+    out += /^\d/.test(w) && !/\s/.test(sep) ? `-${word}` : ` ${word}`;
+  }
+  return out || raw;
 }
