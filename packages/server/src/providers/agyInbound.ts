@@ -6,7 +6,7 @@
  * hook route, so the provider can use it without an import cycle.
  */
 
-import { execFileSync } from "node:child_process";
+import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { mkdirSync, mkdtempSync, rmSync, statSync, unlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -37,28 +37,44 @@ function flagCacheKey(binary: string): string {
 
 /**
  * Does this agy binary accept `--csrf_token`? Checked once per binary version,
- * synchronously, because passing an unknown flag makes agy refuse to start at
- * all. "Can't tell" isn't cached.
+ * because passing an unknown flag makes agy refuse to start at all. Async: a
+ * slow agy must not stall the server's one event loop (terminals, heartbeats,
+ * every other agent's hooks). "Can't tell" (null) isn't cached, and its cause
+ * is logged.
  */
-export function agyAcceptsCsrfFlag(binary: string): boolean | null {
+export async function agyAcceptsCsrfFlag(
+  binary: string,
+): Promise<boolean | null> {
   const key = flagCacheKey(binary);
   const hit = flagCache.get(key);
   if (hit !== undefined) return hit;
   const home = mkdtempSync(join(tmpdir(), "aos-agy-flag-"));
   let verdict: boolean | null;
   try {
-    execFileSync(binary, AGY_CSRF_CHECK_ARGS, {
-      env: agyCheckEnv(home),
-      timeout: 15_000,
-      stdio: ["ignore", "pipe", "pipe"],
+    verdict = await new Promise<boolean | null>((resolve) => {
+      execFile(
+        binary,
+        AGY_CSRF_CHECK_ARGS,
+        { env: agyCheckEnv(home), timeout: 15_000 },
+        (err, stdout, stderr) => {
+          if (!err) return resolve(true);
+          const e = err as NodeJS.ErrnoException & {
+            code?: unknown;
+            signal?: unknown;
+            killed?: boolean;
+          };
+          const status = typeof e.code === "number" ? e.code : -1;
+          const output = `${stdout ?? ""}${stderr ?? ""}`;
+          const v = csrfFlagVerdict(status, output);
+          if (v === null) {
+            console.warn(
+              `[agy-inbound] couldn't tell whether ${binary} accepts ${AGY_CSRF_FLAG}: code=${String(e.code)} signal=${String(e.signal ?? "")}${e.killed ? " (timed out)" : ""} output=${JSON.stringify(output.slice(0, 300))}`,
+            );
+          }
+          resolve(v);
+        },
+      );
     });
-    verdict = true;
-  } catch (err) {
-    const e = err as { status?: unknown; stdout?: unknown; stderr?: unknown };
-    verdict = csrfFlagVerdict(
-      typeof e.status === "number" ? e.status : -1,
-      `${e.stdout ?? ""}${e.stderr ?? ""}`,
-    );
   } finally {
     rmSync(home, { recursive: true, force: true });
   }
@@ -88,6 +104,9 @@ export interface AgySession {
   enterPending: boolean;
   failingSince?: number;
   stuckNoticeSent: boolean;
+  /** Since when a paste has been held behind a dialog (none = not held). */
+  holdingSince?: number;
+  holdNoticeSent?: boolean;
   /** agy's approval dialog, tracked from agy's own signals rather than the
    *  derived status (a late hook could overwrite that while it's open). */
   dialog: {
@@ -96,6 +115,9 @@ export interface AgySession {
     step?: number;
     /** The last PreToolUse step seen: the one a dialog opening is for. */
     lastPreStep?: number;
+    /** agy said "ready for input" and no tool step or dialog came since: its
+     *  TUI is at the prompt, whatever the derived status still says. */
+    ready?: boolean;
   };
 }
 
@@ -112,16 +134,23 @@ export function agyLogFile(agentId: string): string {
  * accepted). A queue held across a restart is kept and drained into the new
  * process.
  */
-export function prepareAgyInbound(agentId: string, binary: string): string[] {
+export async function prepareAgyInbound(
+  agentId: string,
+  binary: string,
+): Promise<string[]> {
   const logFile = agyLogFile(agentId);
   mkdirSync(join(getConfigDir(), "agy"), { recursive: true, mode: 0o700 });
   try {
     // A previous process's port line must never be read as this one's.
     unlinkSync(logFile);
-  } catch {
-    // absent: fine
+  } catch (err) {
+    // Absent is fine. Anything else could leave the old port line in place.
+    if ((err as NodeJS.ErrnoException).code !== "ENOENT")
+      console.warn(
+        `[agy-inbound] ${agentId.slice(0, 8)}: couldn't clear ${logFile} (${(err as Error).message}); a stale port could be read`,
+      );
   }
-  const accepts = agyAcceptsCsrfFlag(binary);
+  const accepts = await agyAcceptsCsrfFlag(binary);
   const prior = agySessions.get(agentId);
   if (prior?.timer) clearTimeout(prior.timer);
   const s: AgySession = {
@@ -175,9 +204,11 @@ export function noteAgyOsc9(agentId: string, text: string): void {
   if (!s) return;
   if (text === AGY_OSC9_DIALOG) {
     s.dialog.open = true;
+    s.dialog.ready = false;
     s.dialog.step = s.dialog.lastPreStep;
   } else if (text === AGY_OSC9_READY) {
     s.dialog.open = false;
+    s.dialog.ready = true;
   }
 }
 
@@ -197,6 +228,8 @@ export function noteAgyHookEvent(
   const step = typeof event.stepIdx === "number" ? event.stepIdx : undefined;
   switch (event.hook_event_name) {
     case "PreToolUse":
+      // A tool step: a dialog may follow, so "ready" is no longer proof.
+      s.dialog.ready = false;
       if (step !== undefined) s.dialog.lastPreStep = step;
       return;
     case "PostToolUse":
@@ -219,4 +252,9 @@ export function noteAgyHookEvent(
 
 export function agyDialogOpen(agentId: string): boolean {
   return agySessions.get(agentId)?.dialog.open === true;
+}
+
+/** agy's own word that it is at its input prompt (see `dialog.ready`). */
+export function agyReadyForInput(agentId: string): boolean {
+  return agySessions.get(agentId)?.dialog.ready === true;
 }

@@ -197,7 +197,9 @@ export interface AgentProvider {
    * changed). May throw: the runtime reports it and spawns anyway, since the
    * agent still works, only without status and autonomOS tools.
    */
-  prepareIntegration?(env: Record<string, string>): string[];
+  prepareIntegration?(
+    env: Record<string, string>,
+  ): string[] | Promise<string[]>;
 
   /**
    * Optional: OSC 9 desktop notifications the CLI writes to its terminal that

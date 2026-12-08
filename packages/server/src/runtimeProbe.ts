@@ -185,7 +185,11 @@ async function agyAccepted(
       (await accepts(agySettingValue(axis.key, v))) ? v : null,
     ),
   );
-  return ok.filter((v): v is string => v !== null);
+  const accepted = ok.filter((v): v is string => v !== null);
+  // No value accepted at all means the probe run itself fails (`help`
+  // renamed, a crash at startup), not that agy dropped every value: report
+  // "can't tell", never a false "no longer accepts" for the whole table.
+  return accepted.length ? accepted : null;
 }
 
 async function probeAxis(

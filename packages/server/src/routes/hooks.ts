@@ -12,6 +12,7 @@ import { type Context, Hono } from "hono";
 import { verifyAgentToken } from "../agentCredentials.js";
 import { observeStatus, observeTool } from "../agents/analytics.js";
 import { bindConversation } from "../agents/conversationBinding.js";
+import { isOwnAgyHook } from "../agents/hookAncestry.js";
 import { notePromptHookEvent } from "../agents/promptDelivery.js";
 import {
   getAgent,
@@ -33,6 +34,20 @@ import { getProvider } from "../providers/index.js";
  * (The `hooks/autonomos-relay.sh` script this comment used to name is not
  * wired into any spawn path — HOOK_CMD superseded it.)
  */
+
+/** One notice per agent per fact (binding problems repeat on every hook). */
+const bindingNoticesSent = new Set<string>();
+function bindingNoticeOnce(agentId: string, key: string, text: string): void {
+  const k = `${agentId}:${key}`;
+  if (bindingNoticesSent.has(k)) return;
+  bindingNoticesSent.add(k);
+  pushSystemNotification(agentId, text);
+}
+
+/** agy's own event name, or ours if a normalizer already ran. */
+function rawEventName(raw: Record<string, unknown>): string {
+  return String(raw.hookEventName ?? raw.hook_event_name);
+}
 
 function realpathOrSelf(p: string): string {
   try {
@@ -815,24 +830,62 @@ hooksIngestRouter.post("/:sessionId", async (c) => {
     // keep only the agent's own conversation (ADR-170).
     if (provider.conversationOf) {
       const conv = provider.conversationOf(rawBody);
+      // Only a start event can bind, so the folder check (a realpath per
+      // workspace) is skipped for every other event.
+      const inAgentWorkdir =
+        conv.isStart && sameDirAny(agent.workingDirectory, conv.workspaces);
       const decision = bindConversation({
         bound: agent.providerThreadId,
         conversationId: conv.id,
         isStart: conv.isStart,
-        inAgentWorkdir: sameDirAny(agent.workingDirectory, conv.workspaces),
+        inAgentWorkdir,
       });
       if (decision.kind === "drop") {
         console.debug(
-          `[hooks] ${sessionId.slice(0, 8)} provider=${provider.name} dropped ${String(rawBody.hookEventName ?? rawBody.hook_event_name)}: ${decision.reason}`,
+          `[hooks] ${sessionId.slice(0, 8)} provider=${provider.name} dropped ${rawEventName(rawBody)}: ${decision.reason}`,
         );
+        if (conv.isStart && conv.id && !agent.providerThreadId)
+          bindingNoticeOnce(
+            agent.id,
+            "workspace",
+            `${agent.name}: ${provider.displayName} reported its workspace as ${[...new Set(conv.workspaces)].join(", ") || "(none)"}, but the agent's folder is ${agent.workingDirectory}, so autonomOS can't tell its conversation is this agent's. Its status won't update, and messages to it will be typed into its terminal.`,
+          );
         return c.json({ ok: true, event: "dropped", sessionId });
       }
       if (decision.kind === "bind") {
+        // A child agy the agent started itself inherits the gate and fires a
+        // SessionStart in the same folder: it must not take the agent over.
+        const ppid = Number(c.req.header("x-hook-ppid"));
+        const own = await isOwnAgyHook(
+          agent.id,
+          Number.isInteger(ppid) && ppid > 1 ? ppid : undefined,
+        );
+        if (own === false) {
+          console.warn(
+            `[hooks] ${sessionId.slice(0, 8)} ignored conversation ${decision.conversationId}: started by another agy process, not the agent's own`,
+          );
+          bindingNoticeOnce(
+            agent.id,
+            `child:${decision.conversationId}`,
+            `${agent.name} started another ${provider.displayName} process (conversation ${decision.conversationId}). autonomOS ignores its events and keeps following the agent's own conversation.`,
+          );
+          return c.json({ ok: true, event: "dropped", sessionId });
+        }
+        if (own === null)
+          console.debug(
+            `[hooks] ${sessionId.slice(0, 8)} couldn't tell which agy started ${decision.conversationId} (no pid, or the process table was unreadable); binding`,
+          );
+        const was = getAgent(agent.id)?.providerThreadId;
         console.log(
           `[hooks] ${sessionId.slice(0, 8)} bound to ${provider.displayName} conversation ${decision.conversationId}` +
-            (agent.providerThreadId ? ` (was ${agent.providerThreadId})` : ""),
+            (was ? ` (was ${was})` : ""),
         );
         patchAgent(agent.id, { providerThreadId: decision.conversationId });
+        if (was && was !== decision.conversationId)
+          pushSystemNotification(
+            agent.id,
+            `${agent.name} started a new ${provider.displayName} conversation in its terminal (${decision.conversationId}). autonomOS now follows it, and a restart resumes it instead of ${was}.`,
+          );
       }
     }
     const normalized = provider.normalizeEvent?.(rawBody);
@@ -840,7 +893,7 @@ hooksIngestRouter.post("/:sessionId", async (c) => {
       // Provider explicitly dropped this event (logged with reason at
       // provider level). Echo at the route level for sessionId correlation.
       console.debug(
-        `[hooks] ${sessionId.slice(0, 8)} provider=${provider.name} dropped event: ${String(rawBody.hook_event_name ?? rawBody.hookEventName)}`,
+        `[hooks] ${sessionId.slice(0, 8)} provider=${provider.name} dropped event: ${rawEventName(rawBody)}`,
       );
       return c.json({ ok: true, event: "dropped", sessionId });
     }

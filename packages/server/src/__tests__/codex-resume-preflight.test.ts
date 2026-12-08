@@ -132,6 +132,21 @@ describe("threadIsResumable (runtime pre-flight decision)", () => {
       true,
     );
   });
+  it("a probe that throws says why, so the operator can be told", () => {
+    const told: string[] = [];
+    threadIsResumable(
+      {
+        displayName: "Antigravity CLI",
+        hasResumableThread: () => {
+          throw new Error("EACCES: permission denied");
+        },
+      },
+      opts({ providerThreadId: tid }),
+      {},
+      (why) => told.push(why),
+    );
+    assert.deepEqual(told, ["EACCES: permission denied"]);
+  });
   it("no thread → nothing to decide", () => {
     assert.equal(
       threadIsResumable(

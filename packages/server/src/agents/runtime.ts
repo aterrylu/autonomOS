@@ -91,6 +91,7 @@ import {
 } from "./codexSocket.js";
 import { enrichAgent } from "./enrich.js";
 import { noteFreshStart } from "./freshStarts.js";
+import { notePtyPid, ptyPidOf } from "./hookAncestry.js";
 import { type OomGuard, type OomVerdict, oomGuard } from "./oomGuard.js";
 import { createOsc9Scanner } from "./oscNotifications.js";
 import { refuseIfAboveCeiling } from "./permissionCeiling.js";
@@ -779,21 +780,25 @@ export function exitOutputTail(
  * the provider positively reports nothing was saved for the thread — then the
  * runtime starts a fresh thread instead of a doomed resume. Fail-OPEN: a
  * provider without the hook, or a probe that throws, means "resume as before"
- * (the retain-on-crash net is the backstop). Pure + exported for tests.
+ * (the retain-on-crash net is the backstop). A throw is reported through
+ * `onCantTell`, so the operator learns why a resume may come up empty.
+ * Pure + exported for tests.
  */
 export function threadIsResumable(
   provider: Pick<AgentProvider, "hasResumableThread" | "displayName">,
   resolved: ResolvedSpawnOptions,
   env: Record<string, string | undefined> = {},
+  onCantTell?: (why: string) => void,
 ): boolean {
   if (!resolved.providerThreadId || !provider.hasResumableThread) return true;
   try {
     return provider.hasResumableThread(resolved, env);
   } catch (err) {
+    const why = err instanceof Error ? err.message : String(err);
     console.warn(
-      `[runtime] ${provider.displayName} thread probe threw — assuming resumable:`,
-      err instanceof Error ? err.message : err,
+      `[runtime] ${provider.displayName} thread probe threw — assuming resumable: ${why}`,
     );
+    onCantTell?.(why);
     return true;
   }
 }
@@ -1542,7 +1547,7 @@ export async function spawnAgent(params: SpawnParams): Promise<SpawnResult> {
   // only without status and autonomOS tools, and the operator is told.
   if (provider.prepareIntegration) {
     try {
-      pendingNotices.push(...provider.prepareIntegration(env));
+      pendingNotices.push(...(await provider.prepareIntegration(env)));
     } catch (err) {
       const why = err instanceof Error ? err.message : String(err);
       console.warn(
@@ -1647,7 +1652,11 @@ export async function spawnAgent(params: SpawnParams): Promise<SpawnResult> {
   // from hasResumableSession so it never arms the onExit force-fresh net.
   if (
     resolved.providerThreadId &&
-    !threadIsResumable(provider, resolved, env)
+    !threadIsResumable(provider, resolved, env, (why) =>
+      pendingNotices.push(
+        `${agent.name}: autonomOS couldn't check that its ${provider.displayName} conversation (${resolved.providerThreadId}) is saved (${why}), so it resumes it anyway. If the agent comes up with an empty conversation, its history wasn't lost; check that folder's permissions.`,
+      ),
+    )
   ) {
     const oldThread = resolved.providerThreadId;
     console.warn(
@@ -2017,14 +2026,22 @@ export async function spawnAgent(params: SpawnParams): Promise<SpawnResult> {
   if (osc9Events?.length) {
     const feed = createOsc9Scanner((text) => {
       if (live.get(resolved.sessionId)?.pty !== pty) return;
-      noteAgyOsc9(resolved.sessionId, text);
-      const match = osc9Events.find((o) => o.text === text);
-      if (!match) return;
-      ingestHookEvent(
-        resolved.sessionId,
-        { ...match.event } as HookEvent,
-        getAgent(resolved.sessionId),
-      );
+      // Runs inside pty.onData: a throw here would escape the PTY callback
+      // (crashing the server) and skip this chunk's scrollback append.
+      try {
+        noteAgyOsc9(resolved.sessionId, text);
+        const match = osc9Events.find((o) => o.text === text);
+        if (!match) return;
+        ingestHookEvent(
+          resolved.sessionId,
+          { ...match.event } as HookEvent,
+          getAgent(resolved.sessionId),
+        );
+      } catch (err) {
+        console.warn(
+          `[runtime] ${resolved.sessionId.slice(0, 8)} OSC 9 "${text.slice(0, 60)}" failed: ${err instanceof Error ? err.stack : String(err)}`,
+        );
+      }
     });
     const sub = pty.onData(feed);
     pty.onExit(() => sub.dispose());
@@ -2032,6 +2049,16 @@ export async function spawnAgent(params: SpawnParams): Promise<SpawnResult> {
   // Antigravity CLI inbound's paste fallback types into this PTY (no-op for
   // any agent that has no agy inbound session).
   attachAgyPty(resolved.sessionId, pty);
+  // Which agy may (re)bind this agent's conversation: the PTY's own.
+  if (provider.conversationOf) {
+    notePtyPid(resolved.sessionId, pty.pid);
+    const pid = pty.pid;
+    pty.onExit(() => {
+      // Only this PTY's own pid: a respawn may already have recorded its own.
+      if (ptyPidOf(resolved.sessionId) === pid)
+        notePtyPid(resolved.sessionId, undefined);
+    });
+  }
 
   // The watcher's settle signal gates the prompt-delivery receipt windows —
   // they measure nothing meaningful while a startup dialog may still be
@@ -2351,7 +2378,11 @@ export async function spawnAgent(params: SpawnParams): Promise<SpawnResult> {
     if (failure.kind === "retry") {
       resumeRetries.set(persisted.id, failure.attempt);
       live.delete(persisted.id);
-      disposeInboundControl(persisted.id);
+      disposeCodexControl(persisted.id);
+      // agy's queue waits for the retry: its senders were told "not yet
+      // delivered, don't re-send", so dropping it here would lose them. A
+      // retry that gives up ends in the exit path below, which disposes.
+      suspendAgyInbound(persisted.id);
       console.warn(
         `[runtime] ${persisted.id.slice(0, 8)} exited ${lifetime}ms into a resume` +
           (failure.cause === "startup-dialog"
@@ -2384,6 +2415,9 @@ export async function spawnAgent(params: SpawnParams): Promise<SpawnResult> {
               persisted.id,
               "resume retry after a fast exit",
             );
+            // The suspended agy queue has no process coming: settle it.
+            if (!live.has(persisted.id))
+              disposeAgyInbound(persisted.id, "its restart failed");
             if (updated)
               emitAgentDelta({
                 type: "agent.exited",

@@ -23,23 +23,29 @@
  * Installing is deliberate and visible: it happens when an agy agent is first
  * spawned, is logged, and reported once as a dashboard notice. It is
  * idempotent (unchanged files are not rewritten), versioned (a newer server
- * upgrades the files), never touches another plugin, and never overwrites a
- * directory it didn't create. `removeAntigravityPlugin` undoes it.
+ * upgrades the files; an older one leaves a newer install alone), never
+ * touches another plugin, and never overwrites a directory it didn't create.
+ * The ownership manifest is written FIRST, so an install interrupted halfway
+ * is still recognised as ours and repaired on the next spawn.
+ * `removeAntigravityPlugin` undoes it.
  */
 
+import { randomBytes } from "node:crypto";
 import {
   existsSync,
   mkdirSync,
+  readdirSync,
   readFileSync,
   renameSync,
   rmSync,
+  unlinkSync,
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
 import { HOOK_CMD } from "./shared.js";
 
 /** Bump when any generated file changes. */
-export const AGY_PLUGIN_VERSION = 1;
+export const AGY_PLUGIN_VERSION = 2;
 export const AGY_PLUGIN_NAME = "autonomos";
 /** Our ownership marker. A plugin dir without it is not ours to touch. */
 const MANIFEST = "autonomos-managed.json";
@@ -83,7 +89,9 @@ export function relayScript(): string {
     "  cat >/dev/null 2>&1",
     "  exit 0",
     "fi",
-    `${HOOK_CMD} >/dev/null 2>&1`,
+    // The relay's parent pid: lets the server tell the agent's own agy from
+    // one the agent started (agents/hookAncestry.ts).
+    `${HOOK_CMD.replace(/^curl /, 'curl -H "X-Hook-Ppid: $PPID" ')} >/dev/null 2>&1`,
     "exit 0",
     "",
   ].join("\n");
@@ -190,17 +198,67 @@ export type PluginInstallOutcome =
   /** A plugin named autonomos exists that we didn't create: left alone. */
   | { kind: "foreign"; dir: string }
   /** The user disabled the plugin in agy's config: left disabled. */
-  | { kind: "disabled"; dir: string };
+  | { kind: "disabled"; dir: string }
+  /** A NEWER autonomOS installed a later version: left alone, never
+   *  downgraded (its files work for this server too: they carry nothing
+   *  instance-specific). */
+  | { kind: "newer"; dir: string; version: number };
 
 /** A JSON file's content: 2-space indent, trailing newline. */
 function jsonFile(value: unknown): string {
   return `${JSON.stringify(value, null, 2)}\n`;
 }
 
+/** Write via a tmp file unique to this process and call, so two servers
+ *  (dev and prod, a QA instance) installing at once never share one. */
 function writeAtomic(path: string, content: string, mode: number): void {
-  const tmp = `${path}.autonomos-tmp`;
-  writeFileSync(tmp, content, { mode });
-  renameSync(tmp, path);
+  const tmp = `${path}.${process.pid}.${randomBytes(4).toString("hex")}.autonomos-tmp`;
+  try {
+    writeFileSync(tmp, content, { mode });
+    renameSync(tmp, path);
+  } catch (err) {
+    try {
+      unlinkSync(tmp);
+    } catch {
+      // never created, or already renamed
+    }
+    throw err;
+  }
+}
+
+/** agy's config.json, parsed; throws naming the file when it can't be read
+ *  back faithfully (we never rewrite what we can't read). */
+function readAgyConfig(path: string): Record<string, unknown> {
+  let config: unknown;
+  try {
+    config = JSON.parse(readFileSync(path, "utf-8"));
+  } catch (err) {
+    throw new Error(
+      `can't read Antigravity CLI's config ${path} (${err instanceof Error ? err.message : String(err)}); left it unchanged`,
+    );
+  }
+  if (!config || typeof config !== "object" || Array.isArray(config)) {
+    throw new Error(
+      `Antigravity CLI's config ${path} isn't a JSON object; left it unchanged`,
+    );
+  }
+  return config as Record<string, unknown>;
+}
+
+/** The config's `plugins` map; throws naming the file when it is present but
+ *  not an object (rewriting it would clobber the user's value). */
+function pluginsOf(
+  config: Record<string, unknown>,
+  path: string,
+): Record<string, unknown> | undefined {
+  const plugins = config.plugins;
+  if (plugins === undefined) return undefined;
+  if (!plugins || typeof plugins !== "object" || Array.isArray(plugins)) {
+    throw new Error(
+      `"plugins" in Antigravity CLI's config ${path} isn't an object; left it unchanged`,
+    );
+  }
+  return plugins as Record<string, unknown>;
 }
 
 function readManifestVersion(dir: string): number | undefined {
@@ -221,16 +279,8 @@ function readManifestVersion(dir: string): number | undefined {
  */
 function ensureEnabled(home: string): "enabled" | "disabled" {
   const path = join(agyConfigDir(home), "config.json");
-  let config: Record<string, unknown> = {};
-  if (existsSync(path)) {
-    const raw = readFileSync(path, "utf-8");
-    // Unparseable: never rewrite a file we can't read back faithfully.
-    config = JSON.parse(raw) as Record<string, unknown>;
-  }
-  const plugins =
-    config.plugins && typeof config.plugins === "object"
-      ? (config.plugins as Record<string, unknown>)
-      : {};
+  const config = existsSync(path) ? readAgyConfig(path) : {};
+  const plugins = pluginsOf(config, path) ?? {};
   const ours = plugins[AGY_PLUGIN_NAME] as { enabled?: unknown } | undefined;
   if (ours?.enabled === false) return "disabled";
   if (ours?.enabled === true) return "enabled";
@@ -251,12 +301,24 @@ export function ensureAntigravityPlugin(home: string): PluginInstallOutcome {
   const dir = agyPluginDir(home);
   const had = existsSync(dir);
   const from = had ? readManifestVersion(dir) : undefined;
-  if (had && from === undefined) return { kind: "foreign", dir };
+  // An EMPTY folder is ours too: an install that died before its first write.
+  if (had && from === undefined && !isEmptyDir(dir))
+    return { kind: "foreign", dir };
+  if (from !== undefined && from > AGY_PLUGIN_VERSION) {
+    console.log(
+      `[antigravity] the autonomOS plugin at ${dir} is v${from}, newer than this server's v${AGY_PLUGIN_VERSION}: left as is`,
+    );
+    return { kind: "newer", dir, version: from };
+  }
 
   const files = agyPluginFiles(dir);
   let wrote = false;
   mkdirSync(dir, { recursive: true, mode: 0o700 });
-  for (const [name, content] of Object.entries(files)) {
+  // The manifest first: it is what marks the folder as ours, so an install
+  // interrupted after it is repaired next time instead of read as foreign.
+  const order = [MANIFEST, ...Object.keys(files).filter((n) => n !== MANIFEST)];
+  for (const name of order) {
+    const content = files[name];
     const path = join(dir, name);
     let current: string | undefined;
     try {
@@ -272,6 +334,14 @@ export function ensureAntigravityPlugin(home: string): PluginInstallOutcome {
   return wrote ? { kind: "installed", dir, from } : { kind: "current", dir };
 }
 
+function isEmptyDir(dir: string): boolean {
+  try {
+    return readdirSync(dir).length === 0;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Remove the plugin (and only our entry in agy's config.json). Refuses a
  * directory we didn't create. Returns false when nothing of ours was there.
@@ -280,7 +350,7 @@ export function removeAntigravityPlugin(home: string): boolean {
   const dir = agyPluginDir(home);
   let removed = false;
   if (existsSync(dir)) {
-    if (readManifestVersion(dir) === undefined) {
+    if (readManifestVersion(dir) === undefined && !isEmptyDir(dir)) {
       throw new Error(
         `${dir} was not created by autonomOS; leaving it in place`,
       );
@@ -290,11 +360,8 @@ export function removeAntigravityPlugin(home: string): boolean {
   }
   const path = join(agyConfigDir(home), "config.json");
   if (existsSync(path)) {
-    const config = JSON.parse(readFileSync(path, "utf-8")) as Record<
-      string,
-      unknown
-    >;
-    const plugins = config.plugins as Record<string, unknown> | undefined;
+    const config = readAgyConfig(path);
+    const plugins = pluginsOf(config, path);
     if (plugins && AGY_PLUGIN_NAME in plugins) {
       const { [AGY_PLUGIN_NAME]: _ours, ...rest } = plugins;
       writeAtomic(path, jsonFile({ ...config, plugins: rest }), 0o600);

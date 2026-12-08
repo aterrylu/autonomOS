@@ -24,6 +24,8 @@
     - The hook route keeps only events of the conversation the agent is bound to (`agents/conversationBinding.ts`).
     - Binding happens at a SessionStart whose workspace is the agent's working directory, compared by realpath. A `/clear` rebinds the same way. Subagents and strangers are dropped.
     - The bound id is stored as `providerThreadId`. A respawn passes `--conversation <id>`, but only after a pre-flight finds `<HOME>/.gemini/antigravity-cli/conversations/<id>.db`. Without that check, an unknown id silently opens a blank session.
+    - **Only the agent's own agy binds.** An agy the agent starts itself inherits the env gate and can fire a SessionStart in the same folder. The relay sends its parent pid (`X-Hook-Ppid`, plugin v2). A bind or rebind is accepted only when the nearest ancestor running the PTY's executable is the PTY's own process, a few hops up (`agents/hookAncestry.ts`; the PTY spawns agy directly, so its pid is agy's). The process table is read only for a bind candidate, never per tool call. When it can't tell (an older relay, an unreadable table) it binds as before.
+    - **Binding is never silent.** Every rebind, and every refused child agy, is reported to the operator once. A SessionStart from another folder before any binding names both folders, once.
   - **Permissions (ADR-115 table).** Two axes in agy's own words:
     - `agentMode`: `default`, `accept-edits`, `auto` or `plan`.
     - `toolPermission`: `request-review`, `proceed-in-sandbox`, `strict` or `always-proceed`.
@@ -47,6 +49,13 @@
     - **Fallback: typed into the terminal.** It is used only when this agy doesn't accept the flag (checked once per binary version, before the flag ever reaches argv, since agy refuses unknown flags), or when agy never logs its port. The message is pasted with bracketed paste, then Enter. Both the paste and the Enter are HELD while a dialog is open, because an Enter would answer it. The dialog is tracked per agent from agy's own signals: the OSC 9 above opens it for the step its latest PreToolUse named. Only that step's PostToolUse (or failure), the turn ending, a new prompt, or agy's "ready for input" OSC 9 closes it. The derived status alone isn't enough, since a hook the server sees late can overwrite needs_input while the dialog is still up. The operator is told on that agent, the sender's note says it was typed, and there is no read receipt.
     - **Drift and secrecy.** `runtimeProbe` also checks the flag and reports it in its drift lines. The token is never logged (`redactArgForLog`). It is visible in argv to the same OS user, the boundary every agent already shares (ADR-055).
     - **Capability.** `inboundMethod: "local-api"`, a new value.
+    - **Hardening (from review).**
+      - An agent that never binds a conversation (spawned with no prompt, or its hooks never reach us) falls back to typing after the same 60s wait as a missing port. Typing starts the conversation.
+      - One RPC attempt waits up to 30s, like Codex's `turn/start`. Known risk: if agy accepts a message but answers after the deadline, the retry delivers it twice. A deadline far above any measured accept (~2ms) keeps that rare.
+      - agy's own "ready for input" OSC 9 beats a stale `needs_input` status, until the next tool step. Without that, an agent whose hooks don't arrive would hold every message forever. A hold longer than 2 minutes is reported once.
+      - The flag check runs asynchronously (`prepareIntegration` may return a Promise), so a slow agy can't stall the server's one event loop.
+      - A fast-exit resume retry suspends the queue instead of dropping it. A retry that fails to spawn settles it as not delivered.
+      - An older server never downgrades a newer plugin. A partial install is recognized as ours and repaired. A `config.json` that isn't valid JSON, or whose `plugins` isn't an object, is named in the error and never rewritten.
 - **Rationale:**
   - **Why a global plugin.** It is the only way agy loads hooks and MCP servers, and the env gate makes it inert outside our spawns. A per-agent HOME was the other way to scope it, but it would split Terry's sign-in and conversations away from his own agy.
   - **Why the agent's env carries the channel-server details.** Putting them in the agent's env rather than the plugin files keeps the files identical across autonomOS servers, so two servers never fight over them.

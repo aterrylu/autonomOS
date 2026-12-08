@@ -31,13 +31,14 @@
  * agent already shares, ADR-055); it is never logged (`redactArgForLog`).
  */
 
-import { readFileSync } from "node:fs";
+import { closeSync, openSync, readSync } from "node:fs";
 import { getAgent } from "../agents/store.js";
 import { sanitizeForPaste } from "../pasteSafety.js";
 import {
   type AgyDeliveryResult,
   type AgySession,
   agyDialogOpen,
+  agyReadyForInput,
   agySessions as sessions,
 } from "../providers/agyInbound.js";
 import { withPtyInputSource } from "../ptyInputLog.js";
@@ -50,8 +51,14 @@ const PORT_LINE = /random port at (\d+) for HTTP/g;
 
 /** How long agy gets to report its port before we fall back to typing. */
 let PORT_WAIT_MS = 60_000;
-/** One RPC attempt. Measured accepts take ~2ms; this bounds a hung server. */
-let RPC_TIMEOUT_MS = 5_000;
+/**
+ * One RPC attempt. Measured accepts take ~2ms; this bounds a hung server. Long
+ * on purpose, like Codex's turn/start deadline: a timeout is retried, and if
+ * agy accepted the message but answered after the deadline, the retry delivers
+ * it TWICE. A known, written risk (ADR-170), kept rare by a deadline far above
+ * any measured accept.
+ */
+let RPC_TIMEOUT_MS = 30_000;
 /** Retry pacing: transport failures back off to the cap; a held paste polls. */
 let RETRY_MIN_MS = 500;
 let RETRY_MAX_MS = 5_000;
@@ -59,6 +66,10 @@ let HOLD_POLL_MS = 500;
 let ENTER_DELAY_MS = 150;
 /** Failing this long without a success tells the operator (once per streak). */
 let STUCK_NOTICE_MS = 30_000;
+/** A paste held this long behind an approval dialog tells the operator once. */
+let HOLD_NOTICE_MS = 120_000;
+/** agy's port line is in its first lines; never read the whole growing log. */
+const PORT_SCAN_BYTES = 64 * 1024;
 
 // ── Lifecycle ─────────────────────────────────────────────────────────────
 
@@ -122,7 +133,10 @@ export function deliverToAgy(
   if (!s) {
     return Promise.resolve({
       delivered: false,
-      reason: "its Antigravity CLI process isn't running",
+      reason:
+        getAgent(agentId)?.status === "running"
+          ? "autonomOS couldn't set up message delivery for it (see its notice)"
+          : "its Antigravity CLI process isn't running",
     });
   }
   return new Promise((resolve) => {
@@ -139,12 +153,19 @@ function kick(agentId: string, delay: number): void {
   if (s.timer) clearTimeout(s.timer);
   s.timer = setTimeout(() => {
     s.timer = undefined;
-    void pump(agentId);
+    pump(agentId).catch((err) => {
+      // A bug must not end delivery for good: say so, and try again.
+      console.warn(
+        `[agy-inbound] ${agentId.slice(0, 8)} delivery loop failed: ${err instanceof Error ? err.stack : String(err)}`,
+      );
+      if (sessions.get(agentId) === s) kick(agentId, RETRY_MAX_MS);
+    });
   }, delay);
   s.timer.unref?.();
 }
 
-type Attempt = { ok: true } | { ok: false; reason: string; held?: boolean };
+/** `retryIn` set = a deliberate wait (a held paste), not a failure. */
+type Attempt = { ok: true } | { ok: false; reason: string; retryIn?: number };
 
 async function pump(agentId: string): Promise<void> {
   const s = sessions.get(agentId);
@@ -158,16 +179,28 @@ async function pump(agentId: string): Promise<void> {
         s.mode === "rpc"
           ? await attemptRpc(agentId, s, head.text)
           : attemptPaste(agentId, s, head.text);
+      if (r.ok && s.queue[0] === head) {
+        // Settle even if a re-prepare took over meanwhile: the queue is
+        // shared, and leaving an accepted head there would send it twice.
+        s.queue.shift();
+        head.resolve({ delivered: true, via: s.mode });
+      }
       if (sessions.get(agentId) !== s) return; // disposed/re-prepared meanwhile
       if (r.ok) {
-        s.queue.shift();
+        if (s.stuckNoticeSent)
+          pushSystemNotification(
+            agentId,
+            `Messages to ${nameOf(agentId)} (Antigravity CLI) are landing again.`,
+          );
         s.failingSince = undefined;
         s.stuckNoticeSent = false;
-        head.resolve({ delivered: true, via: s.mode });
+        s.holdingSince = undefined;
+        s.holdNoticeSent = false;
         continue;
       }
-      if (r.held) {
-        retryIn = r.reason === "enter" ? ENTER_DELAY_MS : HOLD_POLL_MS;
+      if (r.retryIn !== undefined) {
+        noteHold(agentId, s, r.reason);
+        retryIn = r.retryIn;
         break;
       }
       s.failingSince ??= Date.now();
@@ -197,7 +230,13 @@ async function pump(agentId: string): Promise<void> {
 function readPort(logFile: string): number | undefined {
   let text: string;
   try {
-    text = readFileSync(logFile, "utf-8");
+    const fd = openSync(logFile, "r");
+    try {
+      const buf = Buffer.alloc(PORT_SCAN_BYTES);
+      text = buf.toString("utf-8", 0, readSync(fd, buf, 0, buf.length, 0));
+    } finally {
+      closeSync(fd);
+    }
   } catch {
     return undefined;
   }
@@ -236,6 +275,7 @@ async function attemptRpc(
     return { ok: false, reason: "agy hasn't reported its local API port yet" };
   }
   let res: Response;
+  let body = "";
   try {
     res = await fetch(`http://127.0.0.1:${s.port}/${AGY_SEND_PATH}`, {
       method: "POST",
@@ -247,7 +287,7 @@ async function attemptRpc(
       body: JSON.stringify({ cascadeId: conversationId, items: [{ text }] }),
       signal: AbortSignal.timeout(RPC_TIMEOUT_MS),
     });
-    await res.text().catch(() => "");
+    body = await res.text().catch(() => "");
   } catch (err) {
     // A refused connection may mean a new process: read the port again.
     s.port = undefined;
@@ -259,7 +299,7 @@ async function attemptRpc(
   if (res.status === 200) return { ok: true };
   return {
     ok: false,
-    reason: `${rpcRefusal(res.status, conversationId)} (HTTP ${res.status})`,
+    reason: `${rpcRefusal(res.status, conversationId)} (HTTP ${res.status}${body ? `: ${body.replace(/\s+/g, " ").slice(0, 200)}` : ""})`,
   };
 }
 
@@ -284,10 +324,26 @@ function switchToPaste(agentId: string, s: AgySession, why: string): void {
 }
 
 /** Hold the paste if EITHER signal says a dialog is open: agy's own (OSC 9,
- *  tracked per step) or the derived status. */
+ *  tracked per step) or the derived status. agy's own "ready for input" beats
+ *  the status half: with no hooks reaching us nothing else would clear it,
+ *  and every message would be held forever. */
 function needsInput(agentId: string): boolean {
+  if (agyDialogOpen(agentId)) return true;
   return (
-    agyDialogOpen(agentId) || getAgentState(agentId).status === "needs_input"
+    getAgentState(agentId).status === "needs_input" &&
+    !agyReadyForInput(agentId)
+  );
+}
+
+/** A long hold is not a failure, but the operator should know about it. */
+function noteHold(agentId: string, s: AgySession, why: string): void {
+  if (why === "enter") return;
+  s.holdingSince ??= Date.now();
+  if (s.holdNoticeSent || Date.now() - s.holdingSince < HOLD_NOTICE_MS) return;
+  s.holdNoticeSent = true;
+  pushSystemNotification(
+    agentId,
+    `${s.queue.length} message(s) to ${nameOf(agentId)} are waiting: ${why}. They'll be typed once it closes.`,
   );
 }
 
@@ -295,7 +351,11 @@ function attemptPaste(agentId: string, s: AgySession, text: string): Attempt {
   if (!s.pty) return { ok: false, reason: "its terminal isn't attached yet" };
   // An open approval dialog would take our Enter as its answer.
   if (needsInput(agentId))
-    return { ok: false, held: true, reason: "an approval dialog is open" };
+    return {
+      ok: false,
+      retryIn: HOLD_POLL_MS,
+      reason: "an approval dialog is open",
+    };
   try {
     if (!s.enterPending) {
       withPtyInputSource("agy-inbound", () =>
@@ -304,7 +364,7 @@ function attemptPaste(agentId: string, s: AgySession, text: string): Attempt {
       s.enterPending = true;
       // The TUI finishes the bracketed block first; the Enter follows, and is
       // held again if a dialog opened in between.
-      return { ok: false, held: true, reason: "enter" };
+      return { ok: false, retryIn: ENTER_DELAY_MS, reason: "enter" };
     }
     withPtyInputSource("agy-inbound", () => s.pty?.write("\r"));
     s.enterPending = false;
@@ -327,6 +387,7 @@ export function _setAgyTimingsForTesting(t: {
   holdPollMs?: number;
   enterDelayMs?: number;
   stuckNoticeMs?: number;
+  holdNoticeMs?: number;
 }): void {
   PORT_WAIT_MS = t.portWaitMs ?? PORT_WAIT_MS;
   RPC_TIMEOUT_MS = t.rpcTimeoutMs ?? RPC_TIMEOUT_MS;
@@ -335,4 +396,5 @@ export function _setAgyTimingsForTesting(t: {
   HOLD_POLL_MS = t.holdPollMs ?? HOLD_POLL_MS;
   ENTER_DELAY_MS = t.enterDelayMs ?? ENTER_DELAY_MS;
   STUCK_NOTICE_MS = t.stuckNoticeMs ?? STUCK_NOTICE_MS;
+  HOLD_NOTICE_MS = t.holdNoticeMs ?? HOLD_NOTICE_MS;
 }

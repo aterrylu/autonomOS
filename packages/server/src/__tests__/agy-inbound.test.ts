@@ -18,6 +18,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import type { UUID } from "@autonomos/core";
+import { mintAgentToken } from "../agentCredentials.js";
+import {
+  _setProcTableReaderForTesting,
+  hookFromPty,
+  notePtyPid,
+  type Proc,
+} from "../agents/hookAncestry.js";
 import { redactArgForLog } from "../agents/runtime.js";
 import {
   _resetCacheForTesting,
@@ -56,6 +63,7 @@ import {
   clearAgentState,
   getNotifications,
   type HookEvent,
+  hooksIngestRouter,
   ingestHookEvent,
 } from "../routes/hooks.js";
 
@@ -139,8 +147,11 @@ function seedAgy(name: string, bound = true): string {
 }
 
 /** Prepare like a spawn does, then have "agy" log its port. */
-function spawnAgy(id: string, opts: { logPort?: boolean } = {}): string {
-  prepareAgyInbound(id, BIN);
+async function spawnAgy(
+  id: string,
+  opts: { logPort?: boolean } = {},
+): Promise<string> {
+  await prepareAgyInbound(id, BIN);
   const flag = agyInboundFlags(id).find((f) => f.startsWith("--csrf_token="));
   knownToken = flag?.split("=")[1] ?? "";
   if (opts.logPort !== false) {
@@ -174,6 +185,11 @@ const closeDialog = (id: string, step = 1) =>
     tool_name: "run_command",
     stepIdx: step,
   });
+
+function fakePty() {
+  const writes: string[] = [];
+  return { writes, pty: { write: (d: string) => void writes.push(d) } };
+}
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 async function within<T>(p: Promise<T>, ms: number): Promise<T | "pending"> {
@@ -216,7 +232,7 @@ afterEach(async () => {
 describe("delivery through agy's language server", () => {
   it("is accepted only on agy's 200, carrying our token and the bound conversation", async () => {
     const id = seedAgy("Ada");
-    const token = spawnAgy(id);
+    const token = await spawnAgy(id);
     const r = await within(deliverToAgy(id, "hello"), 2_000);
     assert.deepEqual(r, { delivered: true, via: "rpc" });
     assert.equal(reqs.length, 1);
@@ -259,7 +275,7 @@ describe("delivery through agy's language server", () => {
   ] as const) {
     it(`${label} is NOT delivered: retried, never reported accepted`, async () => {
       const id = seedAgy("Bea");
-      spawnAgy(id);
+      await spawnAgy(id);
       setup();
       const p = deliverToAgy(id, "hi");
       assert.equal(await within(p, 400), "pending");
@@ -277,7 +293,7 @@ describe("delivery through agy's language server", () => {
 
   it("sends nothing before the conversation is bound, then delivers", async () => {
     const id = seedAgy("Cy", false);
-    spawnAgy(id);
+    await spawnAgy(id);
     const p = deliverToAgy(id, "early");
     assert.equal(await within(p, 150), "pending");
     assert.equal(reqs.length, 0);
@@ -287,7 +303,7 @@ describe("delivery through agy's language server", () => {
 
   it("waits for agy to log its port, then delivers", async () => {
     const id = seedAgy("Dee");
-    spawnAgy(id, { logPort: false });
+    await spawnAgy(id, { logPort: false });
     const p = deliverToAgy(id, "x");
     assert.equal(await within(p, 150), "pending");
     writeFileSync(
@@ -299,7 +315,7 @@ describe("delivery through agy's language server", () => {
 
   it("a killed agent settles what's queued as NOT delivered, with a notice", async () => {
     const id = seedAgy("Eve");
-    spawnAgy(id);
+    await spawnAgy(id);
     behavior = 404;
     const p = deliverToAgy(id, "x");
     disposeAgyInbound(id);
@@ -314,7 +330,7 @@ describe("delivery through agy's language server", () => {
 
   it("delivers in order, one at a time", async () => {
     const id = seedAgy("Fay");
-    spawnAgy(id);
+    await spawnAgy(id);
     const rs = await Promise.all(
       ["1", "2", "3"].map((t) => deliverToAgy(id, t)),
     );
@@ -332,7 +348,7 @@ describe("routeMessage → an Antigravity CLI agent", () => {
   it("null (accepted) on agy's 200", async () => {
     const id = seedAgy("Gus");
     const sender = seedAgy("Sender");
-    spawnAgy(id);
+    await spawnAgy(id);
     assert.equal(await routeMessage("agent://Gus", "hi", sender), null);
     assert.match(reqs[0].body.items?.[0].text ?? "", /hi/);
   });
@@ -340,7 +356,7 @@ describe("routeMessage → an Antigravity CLI agent", () => {
   it("NOT delivered, and don't re-send, while agy refuses", async () => {
     const id = seedAgy("Hal");
     const sender = seedAgy("Sender2");
-    spawnAgy(id);
+    await spawnAgy(id);
     behavior = 404;
     _setDeliveryAckWindowForTesting(120);
     const err = await routeMessage("agent://Hal", "hi", sender);
@@ -352,16 +368,11 @@ describe("routeMessage → an Antigravity CLI agent", () => {
 // ── Fallback: typed into the terminal, held while a dialog is open ────────
 
 describe("paste fallback", () => {
-  function fakePty() {
-    const writes: string[] = [];
-    return { writes, pty: { write: (d: string) => void writes.push(d) } };
-  }
-
   it("a binary without --csrf_token: no flag on argv, a loud notice, and messages are typed", async () => {
     _primeAgyFlagForTesting(BIN, false);
     const id = seedAgy("Ivy");
     const sender = seedAgy("Sender3");
-    const notices = prepareAgyInbound(id, BIN);
+    const notices = await prepareAgyInbound(id, BIN);
     const flags = agyInboundFlags(id);
     assert.ok(
       !flags.some((f) => f.startsWith("--csrf_token")),
@@ -388,7 +399,7 @@ describe("paste fallback", () => {
   it("holds the paste while an approval dialog is open, then types it", async () => {
     _primeAgyFlagForTesting(BIN, false);
     const id = seedAgy("Jo");
-    prepareAgyInbound(id, BIN);
+    await prepareAgyInbound(id, BIN);
     const { writes, pty } = fakePty();
     attachAgyPty(id, pty);
     openDialog(id);
@@ -407,7 +418,7 @@ describe("paste fallback", () => {
     _primeAgyFlagForTesting(BIN, false);
     _setAgyTimingsForTesting({ enterDelayMs: 80 });
     const id = seedAgy("Kit");
-    prepareAgyInbound(id, BIN);
+    await prepareAgyInbound(id, BIN);
     const { writes, pty } = fakePty();
     attachAgyPty(id, pty);
     const p = deliverToAgy(id, "msg");
@@ -427,7 +438,7 @@ describe("paste fallback", () => {
   it("a late hook can't reopen the gate while agy's dialog is open (hook-order race)", async () => {
     _primeAgyFlagForTesting(BIN, false);
     const id = seedAgy("Max");
-    prepareAgyInbound(id, BIN);
+    await prepareAgyInbound(id, BIN);
     const { writes, pty } = fakePty();
     attachAgyPty(id, pty);
     openDialog(id, 3);
@@ -452,7 +463,7 @@ describe("paste fallback", () => {
   it("agy's 'ready for input' closes the dialog too", async () => {
     _primeAgyFlagForTesting(BIN, false);
     const id = seedAgy("Ned");
-    prepareAgyInbound(id, BIN);
+    await prepareAgyInbound(id, BIN);
     const { writes, pty } = fakePty();
     attachAgyPty(id, pty);
     noteAgyOsc9(id, AGY_OSC9_DIALOG);
@@ -469,7 +480,7 @@ describe("paste fallback", () => {
   it("agy never logging its port switches to the fallback, loudly", async () => {
     _setAgyTimingsForTesting({ portWaitMs: 60 });
     const id = seedAgy("Lu");
-    spawnAgy(id, { logPort: false });
+    await spawnAgy(id, { logPort: false });
     const { writes, pty } = fakePty();
     attachAgyPty(id, pty);
     const r = await within(deliverToAgy(id, "late"), 2_000);
@@ -485,7 +496,7 @@ describe("paste fallback", () => {
   it("an agent that never links a conversation (no prompt, no hooks) falls back to typing, loudly", async () => {
     _setAgyTimingsForTesting({ portWaitMs: 60 });
     const id = seedAgy("Mo", false);
-    spawnAgy(id); // the port IS logged: only the conversation is missing
+    await spawnAgy(id); // the port IS logged: only the conversation is missing
     const { writes, pty } = fakePty();
     attachAgyPty(id, pty);
     const r = await within(deliverToAgy(id, "first words"), 2_000);
@@ -497,6 +508,170 @@ describe("paste fallback", () => {
         /hasn't reported which conversation/.test(n.message ?? ""),
       ),
     );
+  });
+});
+
+// ── Robustness (polish) ───────────────────────────────────────────────────
+
+describe("holds and failures are reported, and recover", () => {
+  it("agy's 'ready for input' beats a stale needs_input status; a new tool step re-arms the status", async () => {
+    _primeAgyFlagForTesting(BIN, false);
+    const id = seedAgy("Ola");
+    await prepareAgyInbound(id, BIN);
+    const { writes, pty } = fakePty();
+    attachAgyPty(id, pty);
+    // The status says a dialog is up, but agy's own OSC never arrived.
+    const prompt = () =>
+      event(id, {
+        hook_event_name: "Notification",
+        notification_type: "permission_prompt",
+      });
+    prompt();
+    const p = deliverToAgy(id, "one");
+    assert.equal(await within(p, 150), "pending");
+    noteAgyOsc9(id, AGY_OSC9_READY); // agy: at the prompt
+    assert.deepEqual(await within(p, 1_000), {
+      delivered: true,
+      via: "paste",
+    });
+    // A tool step after "ready": the status half holds again.
+    event(id, { hook_event_name: "PreToolUse", stepIdx: 7 });
+    prompt();
+    const before = writes.length;
+    const q = deliverToAgy(id, "two");
+    assert.equal(await within(q, 150), "pending");
+    assert.equal(writes.length, before, "nothing typed into a possible dialog");
+  });
+
+  it("a long hold behind a dialog tells the operator once", async () => {
+    _primeAgyFlagForTesting(BIN, false);
+    _setAgyTimingsForTesting({ holdNoticeMs: 40 });
+    const id = seedAgy("Pia");
+    await prepareAgyInbound(id, BIN);
+    attachAgyPty(id, fakePty().pty);
+    openDialog(id);
+    const p = deliverToAgy(id, "patience");
+    assert.equal(await within(p, 250), "pending");
+    const waiting = getNotifications(id).filter((n) =>
+      /are waiting: an approval dialog is open/.test(n.message ?? ""),
+    );
+    assert.equal(waiting.length, 1);
+  });
+
+  it("a stuck streak names agy's answer, and recovery is reported", async () => {
+    _setAgyTimingsForTesting({ stuckNoticeMs: 30 });
+    const id = seedAgy("Quin");
+    await spawnAgy(id);
+    behavior = 500;
+    const p = deliverToAgy(id, "x");
+    assert.equal(await within(p, 250), "pending");
+    assert.ok(
+      getNotifications(id).some((n) =>
+        /aren't landing: .*HTTP 500: \{\}/.test(n.message ?? ""),
+      ),
+      JSON.stringify(getNotifications(id).map((n) => n.message)),
+    );
+    behavior = "agy";
+    assert.deepEqual(await within(p, 2_000), { delivered: true, via: "rpc" });
+    assert.ok(
+      getNotifications(id).some((n) => /landing again/.test(n.message ?? "")),
+    );
+  });
+});
+
+// ── Only the agent's own agy binds ────────────────────────────────────────
+
+describe("conversation binding: only the agent's own agy", () => {
+  const AGY = "/opt/agy/bin/agy";
+  const PTY = 1000;
+  /** The agent's agy (1000) ran a shell (1500) that started a child agy
+   *  (2000); hooks run straight from agy, or through a sh. */
+  const table = new Map<number, Proc>([
+    [1, { ppid: 0, comm: "launchd" }],
+    [900, { ppid: 1, comm: "node" }],
+    [PTY, { ppid: 900, comm: AGY }],
+    [1100, { ppid: PTY, comm: "/bin/sh" }],
+    [1500, { ppid: PTY, comm: "/bin/zsh" }],
+    [2000, { ppid: 1500, comm: AGY }],
+    [2100, { ppid: 2000, comm: "/bin/sh" }],
+    [3000, { ppid: PTY, comm: AGY }], // a child agy exec'd with no shell
+  ]);
+
+  it("hookFromPty: the PTY's agy (directly or via a shell) yes; a child agy no", () => {
+    assert.equal(hookFromPty(table, PTY, PTY), true);
+    assert.equal(hookFromPty(table, PTY, 1100), true);
+    assert.equal(hookFromPty(table, PTY, 2000), false);
+    assert.equal(hookFromPty(table, PTY, 2100), false);
+    assert.equal(hookFromPty(table, PTY, 3000), false);
+    assert.equal(hookFromPty(table, 4242, PTY), null, "PTY gone: can't tell");
+    assert.equal(hookFromPty(table, PTY, 77), null, "hook pid gone");
+  });
+
+  const start = (conversationId: string, workspace = "/tmp") => ({
+    hookEventName: "SessionStart",
+    conversationId,
+    cwd: workspace,
+    workspacePaths: [workspace],
+  });
+  const post = (id: string, body: object, ppid?: number) =>
+    hooksIngestRouter.request(`/${id}`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Agent-Token": mintAgentToken(id),
+        ...(ppid ? { "X-Hook-Ppid": String(ppid) } : {}),
+      },
+      body: JSON.stringify(body),
+    });
+  const NEW = "deadbeef-0000-4000-8000-000000000001";
+
+  afterEach(() => _setProcTableReaderForTesting(undefined));
+
+  it("a child agy's SessionStart can't take the agent over", async () => {
+    _setProcTableReaderForTesting(async () => table);
+    const id = seedAgy("Rae");
+    notePtyPid(id, PTY);
+    await post(id, start(NEW), 2100);
+    await post(id, start(NEW), 2100);
+    assert.equal(getAgent(id)?.providerThreadId, CONV, "still the agent's own");
+    const told = getNotifications(id).filter((n) =>
+      /started another Antigravity CLI process/.test(n.message ?? ""),
+    );
+    assert.equal(told.length, 1, "told once");
+  });
+
+  it("the agent's own agy starting a new conversation rebinds, and says so", async () => {
+    _setProcTableReaderForTesting(async () => table);
+    const id = seedAgy("Sol");
+    notePtyPid(id, PTY);
+    await post(id, start(NEW), 1100);
+    assert.equal(getAgent(id)?.providerThreadId, NEW);
+    assert.ok(
+      getNotifications(id).some((n) =>
+        /started a new Antigravity CLI conversation/.test(n.message ?? ""),
+      ),
+    );
+  });
+
+  it("can't tell (an older relay sends no pid): binds as before", async () => {
+    _setProcTableReaderForTesting(async () => table);
+    const id = seedAgy("Tam", false);
+    notePtyPid(id, PTY);
+    await post(id, start(NEW));
+    assert.equal(getAgent(id)?.providerThreadId, NEW);
+  });
+
+  it("a SessionStart from another folder names both folders, once", async () => {
+    const id = seedAgy("Uma", false);
+    await post(id, start(NEW, "/somewhere/else"));
+    await post(id, start(NEW, "/somewhere/else"));
+    assert.equal(getAgent(id)?.providerThreadId, undefined);
+    const told = getNotifications(id).filter((n) =>
+      /reported its workspace as \/somewhere\/else, but the agent's folder is \/tmp/.test(
+        n.message ?? "",
+      ),
+    );
+    assert.equal(told.length, 1);
   });
 });
 

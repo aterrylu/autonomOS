@@ -212,11 +212,11 @@ export const antigravityProvider: AgentProvider = {
     return env;
   },
 
-  prepareIntegration(env: Record<string, string>): string[] {
+  async prepareIntegration(env: Record<string, string>): Promise<string[]> {
     // Inbound first: it never throws for a missing plugin, and a message
     // queued across a restart needs this process's token.
     const notices = env.AUTONOMOS_SESSION_ID
-      ? prepareAgyInbound(env.AUTONOMOS_SESSION_ID, this.resolveBinary())
+      ? await prepareAgyInbound(env.AUTONOMOS_SESSION_ID, this.resolveBinary())
       : [];
     const home = env.HOME || homedir();
     const outcome = ensureAntigravityPlugin(home);

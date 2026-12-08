@@ -14,12 +14,14 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   statSync,
   writeFileSync,
 } from "node:fs";
 import { createServer } from "node:http";
+import { createRequire, syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, it } from "node:test";
@@ -36,6 +38,7 @@ import {
 } from "../providers/antigravity.js";
 import {
   AGY_HOOK_EVENTS,
+  AGY_PLUGIN_VERSION,
   agyConfigDir,
   agyPluginDir,
   ensureAntigravityPlugin,
@@ -114,7 +117,9 @@ async function withHookEndpoint(
       body += c;
     });
     req.on("end", () => {
-      got.push(`${req.url} ${req.headers["x-agent-token"]} ${body}`);
+      got.push(
+        `${req.url} ${req.headers["x-agent-token"]} ppid=${req.headers["x-hook-ppid"]} ${body}`,
+      );
       res.setHeader("content-type", "application/json");
       res.end('{"ok":true,"event":"Stop"}');
     });
@@ -141,6 +146,8 @@ describe("relay.sh", () => {
       });
       assert.equal(got.length, 1, "the event reached the hook endpoint");
       assert.match(got[0], new RegExp(`^/api/hooks/${ID} tok `));
+      // Its parent's pid (here: this test process), for the binding check.
+      assert.match(got[0], new RegExp(` ppid=${process.pid} `));
       assert.equal(r.stdout, "", "stdout must stay empty");
       assert.equal(r.code, 0);
     });
@@ -261,6 +268,117 @@ describe("ensureAntigravityPlugin", () => {
     const after = JSON.parse(readFileSync(path, "utf-8"));
     assert.equal(after.plugins.autonomos, undefined);
     assert.deepEqual(after.plugins.other, { enabled: true });
+  });
+
+  it("an install interrupted halfway is still ours: the next spawn repairs it", () => {
+    const home = freshHome();
+    const dir = agyPluginDir(home);
+    // The first install dies writing relay.sh (a full disk, a kill). Patch
+    // the CJS fs object; syncBuiltinESMExports carries it to the named import.
+    const fs = createRequire(import.meta.url)(
+      "node:fs",
+    ) as typeof import("node:fs");
+    const real = fs.writeFileSync;
+    fs.writeFileSync = ((
+      path: import("node:fs").PathOrFileDescriptor,
+      ...rest: never[]
+    ) => {
+      if (String(path).includes("relay.sh")) throw new Error("ENOSPC (test)");
+      return (real as (...a: unknown[]) => void)(path, ...rest);
+    }) as typeof fs.writeFileSync;
+    syncBuiltinESMExports();
+    try {
+      assert.throws(() => ensureAntigravityPlugin(home), /ENOSPC/);
+    } finally {
+      fs.writeFileSync = real;
+      syncBuiltinESMExports();
+    }
+    assert.ok(existsSync(dir), "precondition: a partial folder was left");
+    const again = ensureAntigravityPlugin(home);
+    assert.equal(again.kind, "installed", "not mistaken for a foreign folder");
+    assert.match(readFileSync(join(dir, "relay.sh"), "utf-8"), /^#!\/bin\/sh/);
+  });
+
+  it("an empty folder (an install that died before its first write) is ours", () => {
+    const home = freshHome();
+    mkdirSync(agyPluginDir(home), { recursive: true });
+    assert.equal(ensureAntigravityPlugin(home).kind, "installed");
+  });
+
+  it("another server's in-flight tmp file never collides with ours", () => {
+    const home = freshHome();
+    ensureAntigravityPlugin(home);
+    const dir = agyPluginDir(home);
+    writeFileSync(join(dir, "hooks.json"), "{}\n"); // forces a rewrite
+    // The old fixed name: another server mid-write holds it.
+    mkdirSync(join(dir, "hooks.json.autonomos-tmp"));
+    assert.equal(ensureAntigravityPlugin(home).kind, "installed");
+    assert.ok(existsSync(join(dir, "hooks.json")));
+    assert.deepEqual(
+      readdirSync(dir).filter(
+        (f) => f.endsWith(".autonomos-tmp") && f !== "hooks.json.autonomos-tmp",
+      ),
+      [],
+      "no tmp file of ours left behind",
+    );
+  });
+
+  it("an older server never downgrades a newer plugin", () => {
+    const home = freshHome();
+    ensureAntigravityPlugin(home);
+    const dir = agyPluginDir(home);
+    const manifest = join(dir, "autonomos-managed.json");
+    const m = JSON.parse(readFileSync(manifest, "utf-8"));
+    m.version = AGY_PLUGIN_VERSION + 1;
+    writeFileSync(manifest, JSON.stringify(m));
+    writeFileSync(join(dir, "relay.sh"), "#!/bin/sh\n# from a newer server\n");
+    const r = ensureAntigravityPlugin(home);
+    assert.deepEqual(r, {
+      kind: "newer",
+      dir,
+      version: AGY_PLUGIN_VERSION + 1,
+    });
+    assert.match(
+      readFileSync(join(dir, "relay.sh"), "utf-8"),
+      /from a newer server/,
+    );
+    assert.equal(
+      JSON.parse(readFileSync(manifest, "utf-8")).version,
+      AGY_PLUGIN_VERSION + 1,
+    );
+  });
+
+  it("an unreadable config.json is named in the error and left unchanged", () => {
+    const home = freshHome();
+    mkdirSync(agyConfigDir(home), { recursive: true });
+    const path = join(agyConfigDir(home), "config.json");
+    writeFileSync(path, "{ not json");
+    assert.throws(
+      () => ensureAntigravityPlugin(home),
+      (e: Error) => e.message.includes(path),
+    );
+    assert.equal(readFileSync(path, "utf-8"), "{ not json");
+  });
+
+  it("a non-object plugins value is refused, never clobbered", () => {
+    const home = freshHome();
+    mkdirSync(agyConfigDir(home), { recursive: true });
+    const path = join(agyConfigDir(home), "config.json");
+    const raw = JSON.stringify({ plugins: "user-value" });
+    writeFileSync(path, raw);
+    assert.throws(
+      () => ensureAntigravityPlugin(home),
+      (e: Error) =>
+        e.message.includes(path) && /isn't an object/.test(e.message),
+    );
+    assert.equal(readFileSync(path, "utf-8"), raw);
+    assert.throws(
+      () => removeAntigravityPlugin(home),
+      (e: Error) =>
+        e.message.includes(path) && /isn't an object/.test(e.message),
+      "a clear error, not a TypeError from `in`",
+    );
+    assert.equal(readFileSync(path, "utf-8"), raw);
   });
 });
 
