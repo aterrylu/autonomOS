@@ -28,6 +28,7 @@ const PROVIDERS: NonNullable<EnvPreset["provider"]>[] = [
   "claude-code",
   "codex",
   "gemini-cli",
+  "antigravity",
 ];
 
 /** A secret is "set" when the masked read carries a non-empty value for it. */

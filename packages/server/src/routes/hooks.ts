@@ -1,3 +1,5 @@
+import { realpathSync } from "node:fs";
+import { homedir } from "node:os";
 import {
   type AgentActivityState,
   type AgentActivityStatus,
@@ -9,10 +11,18 @@ import {
 import { type Context, Hono } from "hono";
 import { verifyAgentToken } from "../agentCredentials.js";
 import { observeStatus, observeTool } from "../agents/analytics.js";
+import { bindConversation } from "../agents/conversationBinding.js";
+import { isOwnAgyHook } from "../agents/hookAncestry.js";
 import { notePromptHookEvent } from "../agents/promptDelivery.js";
-import { getAgent, listAgents, markActivity } from "../agents/store.js";
+import {
+  getAgent,
+  listAgents,
+  markActivity,
+  patchAgent,
+} from "../agents/store.js";
 import { emitAgentDelta } from "../events/agents.js";
 import { noteHandoffDelivery } from "../handoffDelivery.js";
+import { noteAgyHookEvent } from "../providers/agyInbound.js";
 import { getProvider } from "../providers/index.js";
 
 /**
@@ -24,6 +34,35 @@ import { getProvider } from "../providers/index.js";
  * (The `hooks/autonomos-relay.sh` script this comment used to name is not
  * wired into any spawn path — HOOK_CMD superseded it.)
  */
+
+/** One notice per agent per fact (binding problems repeat on every hook). */
+const bindingNoticesSent = new Set<string>();
+function bindingNoticeOnce(agentId: string, key: string, text: string): void {
+  const k = `${agentId}:${key}`;
+  if (bindingNoticesSent.has(k)) return;
+  bindingNoticesSent.add(k);
+  pushSystemNotification(agentId, text);
+}
+
+/** agy's own event name, or ours if a normalizer already ran. */
+function rawEventName(raw: Record<string, unknown>): string {
+  return String(raw.hookEventName ?? raw.hook_event_name);
+}
+
+function realpathOrSelf(p: string): string {
+  try {
+    return realpathSync.native(p);
+  } catch {
+    return p;
+  }
+}
+
+/** Does any of `dirs` name the same directory as `dir`? Compared by the
+ *  kernel's realpath (agy reports /private/tmp for /tmp on macOS). */
+export function sameDirAny(dir: string, dirs: readonly string[]): boolean {
+  const want = realpathOrSelf(dir.replace(/^~(?=$|\/)/, homedir()));
+  return dirs.some((d) => d === dir || realpathOrSelf(d) === want);
+}
 
 export interface HookEvent {
   hook_event_name: string;
@@ -525,65 +564,22 @@ function extractToolDetail(event: HookEvent): string | undefined {
 // whole point is that ingest is NOT reachable publicly, which a shared mount
 // would silently undo.
 
-export const hooksIngestRouter = new Hono();
-
-// Receive hook events from agent sessions (any provider).
-// Providers may emit native event names (e.g. Gemini's "BeforeTool") — the
-// provider's optional normalizeEvent() translates them to CC-shaped vocabulary
-// before deriveStatus consumes them. CC has no translator (identity).
-hooksIngestRouter.post("/:sessionId", async (c) => {
-  const sessionId = c.req.param("sessionId");
-
-  // Per-agent identity (ADR-055 PR B): a hook post must carry the token minted
-  // for THIS session. The socket already restricts ingest to same-user on-box
-  // processes; this additionally stops one agent forging status/notifications
-  // for another agent's session. Fail-closed — an unknown session has no minted
-  // token (verifyAgentToken returns false), so a stale hook from a dead session
-  // is rejected rather than mutating state under a defunct id.
-  if (!verifyAgentToken(sessionId, c.req.header("X-Agent-Token"))) {
-    console.warn(
-      `[hooks] ${sessionId.slice(0, 8)} rejected — missing or invalid per-agent token`,
-    );
-    return c.json({ error: "Invalid agent credential" }, 401);
-  }
-
-  let rawBody: Record<string, unknown>;
-  try {
-    rawBody = await c.req.json();
-  } catch (err) {
-    console.warn(
-      `[hooks] ${sessionId.slice(0, 8)} invalid JSON from hook relay:`,
-      err instanceof Error ? err.message : err,
-    );
-    return c.json({ error: "Invalid JSON" }, 400);
-  }
-
-  // Translate provider-native event names to CC vocabulary if the provider
-  // supplies a normalizer. Skip translation when the session is unknown —
-  // silently coercing a stale hook to "claude-code" would mistranslate a
-  // straggling Gemini event from a session that already exited.
-  const agent = getAgent(sessionId);
-  let body: HookEvent;
-  if (!agent) {
-    console.debug(
-      `[hooks] ${sessionId.slice(0, 8)} hook for unknown session — passing through without translation (raw=${String(rawBody.hook_event_name)})`,
-    );
-    body = rawBody as HookEvent;
-  } else {
-    const provider = getProvider(agent.provider ?? "claude-code");
-    const normalized = provider.normalizeEvent?.(rawBody);
-    if (normalized === null) {
-      // Provider explicitly dropped this event (logged with reason at
-      // provider level). Echo at the route level for sessionId correlation.
-      console.debug(
-        `[hooks] ${sessionId.slice(0, 8)} provider=${provider.name} dropped event: ${String(rawBody.hook_event_name)}`,
-      );
-      return c.json({ ok: true, event: "dropped", sessionId });
-    }
-    body = (normalized ?? rawBody) as HookEvent;
-  }
+/**
+ * Everything a hook event does once it is in Claude Code's vocabulary: prompt
+ * and hand-off receipts, the status machine, the live permission, and
+ * notifications. The ingest route calls it after verifying and normalizing;
+ * the runtime calls it for events read off the PTY (Antigravity CLI's OSC 9
+ * notifications, which no hook reports). Returns the event name.
+ */
+export function ingestHookEvent(
+  sessionId: string,
+  body: HookEvent,
+  agent: ReturnType<typeof getAgent>,
+): string {
   const event = body.hook_event_name ?? "unknown";
   const timestamp = Date.now();
+  // Antigravity CLI's approval-dialog tracking (no-op for other agents).
+  noteAgyHookEvent(sessionId, body as { hook_event_name?: string });
 
   // Prompt delivery receipt — sessions spawned with a starting prompt are
   // tracked until UserPromptSubmit (or turn activity) confirms delivery.
@@ -781,6 +777,129 @@ hooksIngestRouter.post("/:sessionId", async (c) => {
     }
   }
 
+  return event;
+}
+
+export const hooksIngestRouter = new Hono();
+
+// Receive hook events from agent sessions (any provider).
+// Providers may emit native event names (e.g. Gemini's "BeforeTool") — the
+// provider's optional normalizeEvent() translates them to CC-shaped vocabulary
+// before deriveStatus consumes them. CC has no translator (identity).
+hooksIngestRouter.post("/:sessionId", async (c) => {
+  const sessionId = c.req.param("sessionId");
+
+  // Per-agent identity (ADR-055 PR B): a hook post must carry the token minted
+  // for THIS session. The socket already restricts ingest to same-user on-box
+  // processes; this additionally stops one agent forging status/notifications
+  // for another agent's session. Fail-closed — an unknown session has no minted
+  // token (verifyAgentToken returns false), so a stale hook from a dead session
+  // is rejected rather than mutating state under a defunct id.
+  if (!verifyAgentToken(sessionId, c.req.header("X-Agent-Token"))) {
+    console.warn(
+      `[hooks] ${sessionId.slice(0, 8)} rejected — missing or invalid per-agent token`,
+    );
+    return c.json({ error: "Invalid agent credential" }, 401);
+  }
+
+  let rawBody: Record<string, unknown>;
+  try {
+    rawBody = await c.req.json();
+  } catch (err) {
+    console.warn(
+      `[hooks] ${sessionId.slice(0, 8)} invalid JSON from hook relay:`,
+      err instanceof Error ? err.message : err,
+    );
+    return c.json({ error: "Invalid JSON" }, 400);
+  }
+
+  // Translate provider-native event names to CC vocabulary if the provider
+  // supplies a normalizer. Skip translation when the session is unknown —
+  // silently coercing a stale hook to "claude-code" would mistranslate a
+  // straggling Gemini event from a session that already exited.
+  const agent = getAgent(sessionId);
+  let body: HookEvent;
+  if (!agent) {
+    console.debug(
+      `[hooks] ${sessionId.slice(0, 8)} hook for unknown session — passing through without translation (raw=${String(rawBody.hook_event_name)})`,
+    );
+    body = rawBody as HookEvent;
+  } else {
+    const provider = getProvider(agent.provider ?? "claude-code");
+    // Global hooks + a conversation id learned after spawn (Antigravity CLI):
+    // keep only the agent's own conversation (ADR-170).
+    if (provider.conversationOf) {
+      const conv = provider.conversationOf(rawBody);
+      // Only a start event can bind, so the folder check (a realpath per
+      // workspace) is skipped for every other event.
+      const inAgentWorkdir =
+        conv.isStart && sameDirAny(agent.workingDirectory, conv.workspaces);
+      const decision = bindConversation({
+        bound: agent.providerThreadId,
+        conversationId: conv.id,
+        isStart: conv.isStart,
+        inAgentWorkdir,
+      });
+      if (decision.kind === "drop") {
+        console.debug(
+          `[hooks] ${sessionId.slice(0, 8)} provider=${provider.name} dropped ${rawEventName(rawBody)}: ${decision.reason}`,
+        );
+        if (conv.isStart && conv.id && !agent.providerThreadId)
+          bindingNoticeOnce(
+            agent.id,
+            "workspace",
+            `${agent.name}: ${provider.displayName} reported its workspace as ${[...new Set(conv.workspaces)].join(", ") || "(none)"}, but the agent's folder is ${agent.workingDirectory}, so autonomOS can't tell its conversation is this agent's. Its status won't update, and messages to it will be typed into its terminal.`,
+          );
+        return c.json({ ok: true, event: "dropped", sessionId });
+      }
+      if (decision.kind === "bind") {
+        // A child agy the agent started itself inherits the gate and fires a
+        // SessionStart in the same folder: it must not take the agent over.
+        const ppid = Number(c.req.header("x-hook-ppid"));
+        const own = await isOwnAgyHook(
+          agent.id,
+          Number.isInteger(ppid) && ppid > 1 ? ppid : undefined,
+        );
+        if (own === false) {
+          console.warn(
+            `[hooks] ${sessionId.slice(0, 8)} ignored conversation ${decision.conversationId}: started by another agy process, not the agent's own`,
+          );
+          bindingNoticeOnce(
+            agent.id,
+            `child:${decision.conversationId}`,
+            `${agent.name} started another ${provider.displayName} process (conversation ${decision.conversationId}). autonomOS ignores its events and keeps following the agent's own conversation.`,
+          );
+          return c.json({ ok: true, event: "dropped", sessionId });
+        }
+        if (own === null)
+          console.debug(
+            `[hooks] ${sessionId.slice(0, 8)} couldn't tell which agy started ${decision.conversationId} (no pid, or the process table was unreadable); binding`,
+          );
+        const was = getAgent(agent.id)?.providerThreadId;
+        console.log(
+          `[hooks] ${sessionId.slice(0, 8)} bound to ${provider.displayName} conversation ${decision.conversationId}` +
+            (was ? ` (was ${was})` : ""),
+        );
+        patchAgent(agent.id, { providerThreadId: decision.conversationId });
+        if (was && was !== decision.conversationId)
+          pushSystemNotification(
+            agent.id,
+            `${agent.name} started a new ${provider.displayName} conversation in its terminal (${decision.conversationId}). autonomOS now follows it, and a restart resumes it instead of ${was}.`,
+          );
+      }
+    }
+    const normalized = provider.normalizeEvent?.(rawBody);
+    if (normalized === null) {
+      // Provider explicitly dropped this event (logged with reason at
+      // provider level). Echo at the route level for sessionId correlation.
+      console.debug(
+        `[hooks] ${sessionId.slice(0, 8)} provider=${provider.name} dropped event: ${rawEventName(rawBody)}`,
+      );
+      return c.json({ ok: true, event: "dropped", sessionId });
+    }
+    body = (normalized ?? rawBody) as HookEvent;
+  }
+  const event = ingestHookEvent(sessionId, body, agent);
   return c.json({ ok: true, event, sessionId });
 });
 

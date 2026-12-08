@@ -76,6 +76,9 @@ export interface RuntimePermissionCheck {
   axes: RuntimeAxisCheck[];
   /** Set when the probe itself failed (binary missing, timeout, …). */
   error?: string;
+  /** Non-permission flags a runtime depends on (Antigravity CLI's hidden
+   *  `--csrf_token`, ADR-170): null = couldn't tell. */
+  flags?: { flag: string; accepted: boolean | null; dependsOnIt: string }[];
 }
 
 export interface RuntimePermissions {
@@ -251,6 +254,76 @@ export const RUNTIME_PERMISSIONS: Readonly<
       },
     ],
   },
+  // Antigravity CLI (agy). Both axes are settings.json keys, applied per
+  // process through `--settings` (never saved). Descriptions are agy's own docs
+  // (/docs/cli/modes, /docs/settings). ADR-170.
+  antigravity: {
+    runtime: "antigravity",
+    verifiedOn: "1.5.23",
+    axes: [
+      {
+        key: "agentMode",
+        via: '--settings {"agentMode": <value>} (default is written as "")',
+        source: "agy docs: Choose an execution mode; settings.json agentMode",
+        probe: "parse-time",
+        values: [
+          {
+            value: "default",
+            description:
+              "Pauses for interactive diff review before modifying or creating files, and asks before running terminal commands.",
+            // Pinned, not flagless: since agy 1.5.7 a session with agentMode
+            // unset starts in `auto` where auto is available. agy's docs say
+            // `agentMode: ""` selects default.
+          },
+          {
+            value: "accept-edits",
+            description:
+              "Automatically approves file creations and edits inside your workspace, but still asks before running terminal commands.",
+          },
+          {
+            value: "auto",
+            description:
+              "Automatically approves workspace file edits, runs terminal commands in the sandbox, and automatically evaluates commands outside the sandbox.",
+            caveat:
+              "Not available with a Gemini API key or on business and enterprise accounts; agy then starts in default.",
+          },
+          {
+            value: "plan",
+            description:
+              "Prepends the /plan instruction prefix to analyze and outline steps before writing code.",
+          },
+        ],
+      },
+      {
+        key: "toolPermission",
+        via: '--settings {"toolPermission": <value>}',
+        source: "agy docs: settings.json toolPermission",
+        probe: "parse-time",
+        values: [
+          {
+            value: "request-review",
+            description:
+              "Prompts for your approval before running write, bash, web, or MCP tools, unless an allow rule covers the action.",
+          },
+          {
+            value: "proceed-in-sandbox",
+            description:
+              "Outside auto mode, sandboxed commands run without prompting and commands outside the sandbox ask for review.",
+          },
+          {
+            value: "strict",
+            description:
+              "Always prompts for all non-read operations, overriding auto mode.",
+          },
+          {
+            value: "always-proceed",
+            description:
+              "Approves every tool call without asking (what --dangerously-skip-permissions sets).",
+          },
+        ],
+      },
+    ],
+  },
 };
 
 // ── An agent's permission setting, in its runtime's vocabulary ─────────────
@@ -281,6 +354,7 @@ export const DEFAULT_RUNTIME_VALUES: Readonly<
     collaboration_mode: "default",
   },
   "gemini-cli": { "approval-mode": "default" },
+  antigravity: { agentMode: "default", toolPermission: "request-review" },
 };
 
 /** Every runtime with a permission table, in display order. */
@@ -288,6 +362,7 @@ export const PERMISSION_RUNTIMES: readonly Provider[] = [
   "claude-code",
   "codex",
   "gemini-cli",
+  "antigravity",
 ];
 
 /** Same runtime and the same value on every axis. */
@@ -349,6 +424,12 @@ export function permissionFromLegacyMode(
       auto: { "approval-mode": "auto_edit" },
       plan: { "approval-mode": "plan" },
       bypass: { "approval-mode": "yolo" },
+    },
+    antigravity: {
+      ask: {},
+      auto: { agentMode: "accept-edits" },
+      plan: { agentMode: "plan" },
+      bypass: { toolPermission: "always-proceed" },
     },
   };
   return completePermission(runtime, byRuntime[runtime]?.[mode] ?? {});
@@ -412,6 +493,15 @@ function nearestLegacyMode(
           : v["approval-mode"] === "plan"
             ? "plan"
             : "ask";
+    case "antigravity":
+      // toolPermission wins: always-proceed approves everything in any mode.
+      return v.toolPermission === "always-proceed"
+        ? "bypass"
+        : v.agentMode === "plan"
+          ? "plan"
+          : v.agentMode === "accept-edits" || v.agentMode === "auto"
+            ? "auto"
+            : "ask";
     default:
       return "ask"; // no table for this runtime (see completePermission)
   }
@@ -440,6 +530,7 @@ export function formatPermission(p: RuntimePermission): string {
   const quiet: Record<string, string> = {
     approvals_reviewer: "user",
     collaboration_mode: "default",
+    toolPermission: "request-review",
   };
   return axes
     .filter(
@@ -576,6 +667,15 @@ export const PERMISSIVENESS: Readonly<
   },
   "gemini-cli": {
     "approval-mode": ["plan", "default", "auto_edit", "yolo"],
+  },
+  antigravity: {
+    agentMode: ["plan", "default", "accept-edits", "auto"],
+    toolPermission: [
+      "strict",
+      "request-review",
+      "proceed-in-sandbox",
+      "always-proceed",
+    ],
   },
 };
 

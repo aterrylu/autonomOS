@@ -61,12 +61,14 @@ function chunked(s: string, size: number): string[] {
 
 describe("Gemini trust dialog notice (real render)", () => {
   it("declares a trust-dialog notice", () => {
-    assert.equal(notices.length, 1);
-    assert.match(notices[0].message, /runs as Ask/);
+    assert.equal(notices.length, 2);
+    assert.ok(notices.some((n) => /runs as Ask/.test(n.message)));
   });
 
   it("fires exactly once on Gemini's real dialog output", () => {
-    assert.equal(scan([REAL_DIALOG]).length, 1);
+    const fired = scan([REAL_DIALOG]);
+    assert.equal(fired.length, 1);
+    assert.match(fired[0], /runs as Ask/);
   });
 
   it("fires regardless of how the output is chunked", () => {
@@ -131,5 +133,26 @@ describe("GEMINI_CLI_TRUST_WORKSPACE follows the Auto-Trust setting", () => {
         `autoTrust=${autoTrust}`,
       );
     }
+  });
+});
+
+describe("Gemini CLI personal-account cutoff notice (ADR-170)", () => {
+  // The error as gemini-cli#28229 reports it (v0.49.0), styled and wrapped the
+  // way Ink renders an error box: color escapes and a line break mid-sentence.
+  const RENDER =
+    "\x1b[31m✕ This client is no longer supported for Gemini Code Assist\r\n" +
+    "  for individuals.\x1b[39m To continue using Gemini, please migrate to\r\n" +
+    "  the Antigravity suite of products.\r\n";
+
+  it("points at the Antigravity CLI runtime, once, however it's chunked", () => {
+    for (const size of [1, 5, 40, RENDER.length]) {
+      const fired = scan(chunked(RENDER, size));
+      assert.equal(fired.length, 1, `size ${size}`);
+      assert.match(fired[0], /Antigravity CLI/);
+    }
+  });
+
+  it("stays quiet on the trust dialog", () => {
+    assert.ok(scan([REAL_DIALOG]).every((m) => !/Antigravity/.test(m)));
   });
 });

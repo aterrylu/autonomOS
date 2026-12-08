@@ -224,6 +224,12 @@ export const PRESET_ALLOWED_ENV_KEYS: ReadonlySet<string> = new Set([
   "GOOGLE_CLOUD_PROJECT_ID",
   "GOOGLE_CLOUD_LOCATION",
   "GOOGLE_APPLICATION_CREDENTIALS",
+  // ── Antigravity CLI (antigravity.google/docs/install: Gemini API key and
+  //    Application Default Credentials). GEMINI_API_KEY and
+  //    GOOGLE_GEMINI_BASE_URL are above; a preset's GEMINI_API_KEY also turns
+  //    on agy's API-key provider for that agent (ADR-170). ──
+  "AGY_ADC_AUTH",
+  "GOOGLE_CLOUD_QUOTA_PROJECT",
   // ── Network: proxy, CA trust and client certificates (an explicit
   //    operator choice: see above) ──
   "HTTP_PROXY",
@@ -768,7 +774,7 @@ export function unknownPresetKeysError(
 export function applyPresetToEnv(
   target: Record<string, string>,
   presetName: string,
-): void {
+): Record<string, string> {
   const resolved = resolvePresetEnv(presetName);
   if (!resolved) throw new Error(`Env preset "${presetName}" not found`);
   // Refuse rather than start a half-configured agent (ADR-144): a preset
@@ -785,4 +791,5 @@ export function applyPresetToEnv(
     );
   }
   for (const [k, v] of Object.entries(resolved.env)) target[k] = v;
+  return { ...resolved.env };
 }

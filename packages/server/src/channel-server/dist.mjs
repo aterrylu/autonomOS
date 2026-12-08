@@ -20834,8 +20834,8 @@ var TOOL_CREATE_AGENT = {
       },
       provider: {
         type: "string",
-        enum: ["claude-code", "codex", "gemini-cli"],
-        description: "Agent runtime/CLI to spawn (default: 'claude-code'). 'codex' = OpenAI Codex CLI, 'gemini-cli' = Google Gemini CLI. The chosen CLI must be installed on the host."
+        enum: ["claude-code", "codex", "gemini-cli", "antigravity"],
+        description: "Agent runtime/CLI to spawn (default: 'claude-code'). 'codex' = OpenAI Codex CLI, 'gemini-cli' = Google Gemini CLI, 'antigravity' = Google Antigravity CLI (agy). The chosen CLI must be installed on the host."
       },
       envPreset: {
         type: "string",
@@ -21170,7 +21170,7 @@ var TOOL_CREATE_ENV_PRESET = {
       },
       provider: {
         type: "string",
-        enum: ["claude-code", "codex", "gemini-cli"],
+        enum: ["claude-code", "codex", "gemini-cli", "antigravity"],
         description: "Base provider this override targets (default 'claude-code')."
       },
       label: {
@@ -21201,7 +21201,7 @@ var TOOL_UPDATE_ENV_PRESET = {
       description: { type: "string" },
       provider: {
         type: "string",
-        enum: ["claude-code", "codex", "gemini-cli"]
+        enum: ["claude-code", "codex", "gemini-cli", "antigravity"]
       },
       label: { type: "string" },
       env: {

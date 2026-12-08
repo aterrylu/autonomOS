@@ -102,6 +102,14 @@ export const geminiCliProvider: AgentProvider = {
       message:
         'Gemini is asking whether to trust this folder. Until you answer in its terminal it runs as Ask, whatever permission mode you picked, and choosing "Don\'t trust" keeps it there. Turn on Auto-Trust in Settings to skip this.',
     },
+    {
+      // Google ended Gemini CLI for personal Google accounts (ADR-170). Text
+      // from gemini-cli issue #28229 (v0.49.0), not a local render: it needs
+      // a personal login. Short so a line wrap can't split it.
+      needle: "no longer supported for Gemini Code Assist for individuals",
+      message:
+        "Google no longer serves Gemini CLI on personal Google accounts. Create this agent with the Antigravity CLI runtime instead (same Gemini models, signed in with the same account).",
+    },
   ],
 
   resolveBinary(): string {

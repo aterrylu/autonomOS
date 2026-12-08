@@ -262,6 +262,32 @@ exit 0
     }
   });
 
+  it("an agy whose probe run fails for every value is 'can't tell', never 'every value dropped'", async () => {
+    // e.g. a release renamed `help`: every `--settings … help` exits non-zero.
+    const dir = mkdtempSync(join(tmpdir(), "aos-probe-agy-"));
+    try {
+      const bin = join(dir, "agy");
+      writeFileSync(
+        bin,
+        `#!/bin/sh
+if [ "$1" = "--version" ]; then echo "1.5.23"; exit 0; fi
+echo "unknown command" >&2
+exit 2
+`,
+      );
+      chmodSync(bin, 0o755);
+      const check = await probeRuntime("antigravity", bin);
+      assert.equal(check.error, undefined);
+      assert.ok(check.axes.length > 0, "precondition: agy has axes");
+      for (const a of check.axes) {
+        assert.equal(a.accepted, null, `${a.key}: can't tell`);
+        assert.deepEqual(a.rejected, [], `${a.key}: nothing reported dropped`);
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it("a missing binary is reported as a probe failure, not as 'every value rejected'", async () => {
     const check = await probeRuntime("gemini-cli", "/nonexistent/gemini");
     assert.equal(check.version, null);
