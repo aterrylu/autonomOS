@@ -605,6 +605,17 @@ describe("conversation binding: only the agent's own agy", () => {
     assert.equal(hookFromPty(table, PTY, 3000), false);
     assert.equal(hookFromPty(table, 4242, PTY), null, "PTY gone: can't tell");
     assert.equal(hookFromPty(table, PTY, 77), null, "hook pid gone");
+    // Never refuse without a nearer agy: deep or detached chains can't tell.
+    const deep = new Map(table);
+    deep.set(5000, { ppid: 5001, comm: "a" });
+    deep.set(5001, { ppid: 5002, comm: "b" });
+    deep.set(5002, { ppid: 5003, comm: "c" });
+    deep.set(5003, { ppid: 5004, comm: "d" });
+    deep.set(5004, { ppid: 5005, comm: "e" });
+    deep.set(5005, { ppid: PTY, comm: "f" });
+    deep.set(6000, { ppid: 1, comm: "/bin/sh" });
+    assert.equal(hookFromPty(deep, PTY, 5000), null, "too deep: can't tell");
+    assert.equal(hookFromPty(deep, PTY, 6000), null, "detached: can't tell");
   });
 
   const start = (conversationId: string, workspace = "/tmp") => ({
