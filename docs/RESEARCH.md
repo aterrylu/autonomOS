@@ -16,6 +16,7 @@ Document all research findings here. Link sources. Include your assessment of re
 - [ ] **Robot middleware** — ROS2, micro-ROS, foxglove. How do they handle observability and control?
 - [x] **cmux** — Native macOS terminal for multi-agent workflows (Swift/AppKit, libghostty). Notification system, integrated browser, agent automation API, CLI/socket control. Full analysis: [`docs/research/cmux/`](research/cmux/)
 - [x] **Overstory deep dive** — 4-layer hierarchy, SQLite WAL mail, 11 runtime adapters, 3-tier watchdog. No web UI, no hierarchy visualization. Full analysis: [`docs/research/overstory.md`](research/overstory.md)
+- [x] **T3 Code** — Open-source GUI control plane for coding agents (pingdotgg, MIT). Drives the real CLIs headlessly (Claude Agent SDK, Codex app-server, ACP); has agent-spawns-agent MCP tools; strongest on approvals, review and triage UX. Full analysis: [`docs/research/t3code.md`](research/t3code.md)
 - [x] **Persistent agent identity** — 1:1 agent:process model survey. No coding-agent platform does this. Validated by K8s, ROS2, Letta/SoulSpec. Key insight: persistent identity ≠ persistent context. Full analysis: [`docs/research/persistent-agent-identity.md`](research/persistent-agent-identity.md)
 - [x] **Singleton agent pattern** — Refined framing: not about persistent memory, but about preventing duplicate instances + config-on-disk (like systemd units). No coding agent platform enforces this. CC bugs #17457 and #36800 prove the need. K8s Agent Sandbox is the closest prior art. Full analysis: [`docs/research/singleton-agent-pattern.md`](research/singleton-agent-pattern.md)
 - [x] **Cron scheduler & automation UIs** — Claude Code's three-tier scheduling (CronCreate, Desktop SKILL.md, Cloud Triggers), competitor landscape (Devin, Zo, Cursor, Temporal, n8n, Inngest, GitHub Actions). Overlap policies, gateway integration, and agent-aware scheduling as key differentiators. Full analysis: [`docs/research/cron-scheduler/`](research/cron-scheduler/)
@@ -176,3 +177,25 @@ Full analysis: [`docs/research/zo-computer/`](research/zo-computer/)
 **Relevance: HIGH** — Direct competitor in the multi-agent terminal UX space, but with a fundamentally different product bet. cmux validates the notification + metadata features autonomOS needs to ship. The orchestrator vision (ADR-012) is autonomOS's clear differentiation.
 
 Full analysis: [`docs/research/cmux/`](research/cmux/)
+
+### T3 Code (2026-12-08)
+
+**What:** Open-source GUI "control plane for coding agents" by pingdotgg / T3 Tools (MIT). Electron desktop, standalone `t3` server with a web client, and native iOS and Android apps. Ten months old, 17k commits, 1.5k commit authors, 92.8k stars, still v0.1.x. Studied from source at commit `60e30d52` and run locally in isolation with no login.
+
+**Key findings:**
+- **Headless, but on the real CLIs.** Claude runs through the Claude Agent SDK (which spawns the user's own `claude` binary), Codex through `codex app-server` JSON-RPC on stdio, eight more through ACP, vendor SDKs or an RPC mode. No agent loop is reimplemented and no agent TUI runs in a PTY. Subscription logins, `CLAUDE.md`, user hooks and MCP servers all survive.
+- **The terminal is not the moat.** Vendors expose their harness as a protocol on purpose. What the real TUI buys us is zero-lag feature parity, exact vendor behaviour, coverage of any CLI (they have no Gemini CLI driver) and vendor-native resume. What it costs us is everything that needs structure: approvals as data, reliable prompt delivery, review, mobile.
+- **It does have agents spawning and messaging agents.** Each session gets an MCP server with `delegate_task`, `t3_thread_send`, `schedule_task`, `watch_pull_request` and more (100 tools). The shape is a parent-to-child task tree keyed by thread id. No names, no standing hierarchy, no org chart, no cron syntax. Child-to-parent completion and question wakes are sent by the server automatically, which we do not do.
+- **UI is the strongest part.** A triage-inbox sidebar ("needs you" first), approval and question cards, a diff and review panel with comments fed back to the agent, `when`-clause keybindings, and a click guard for live-reordering lists.
+- **Architecture is heavier.** Event-sourced SQLite, one typed RPC WebSocket for three clients, scoped sessions, an optional vendor-hosted relay, telemetry on by default. Roughly ten times our server code; the Claude adapter alone is 17k lines.
+
+**Proposed adoptions (not started, ranked):**
+1. A "needs you" section with structured approval and question surfaces, built from the hook and Codex streams we already have, beside the real terminal.
+2. Server-mediated report → manager wakes on turn end and on blocked input.
+3. Event triggers (PR watch, webhooks) that deliver to an agent. Already on the roadmap.
+4. A per-agent diff pane with "send comment to agent".
+5. A sidebar shift guard against mis-clicks on rows that just moved.
+
+**Relevance: HIGH** — The closest thing to a direct competitor, with a different core bet (structured protocol where we use the real terminal). It does not invalidate ours, and it shows clearly which parts of the operator experience a terminal cannot carry. Our differentiation is the fleet model: named persistent agents, an explicit hierarchy, peer messaging, on any CLI.
+
+Full analysis: [`docs/research/t3code.md`](research/t3code.md)

@@ -12,6 +12,7 @@ Each subfolder is a project. Drop findings, notes, architecture breakdowns, and 
 
 ### Competition / Reference
 - **[mission-control/](mission-control/)** — builderz-lab/mission-control. Similar concept — study their approach.
+- **[t3code.md](t3code.md)** — pingdotgg/t3code. GUI control plane that drives the real CLIs headlessly. Source-level study with screenshots and a ranked adopt list.
 
 ## How to Add Research
 
