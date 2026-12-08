@@ -1,6 +1,6 @@
 /**
  * Antigravity CLI provider (`agy`, Google's successor to Gemini CLI for
- * individual accounts). ADR-168. Everything below was measured on agy 1.5.23.
+ * individual accounts). ADR-170. Everything below was measured on agy 1.5.23.
  *
  * How it differs from gemini-cli:
  * - Hooks + MCP come from ONE global plugin in the user's agy config
@@ -31,7 +31,6 @@ import {
   buildBaseEnv,
   buildSystemPrompt,
   commonBinaryCandidates,
-  effectivePermission,
   resolveBinaryFromCandidates,
   shQuote,
 } from "./shared.js";
@@ -59,7 +58,7 @@ export function agySettings(
   autoTrust: boolean,
   statusLine: boolean,
 ): Record<string, unknown> {
-  const p = effectivePermission("antigravity", options).values;
+  const p = options.permission.values;
   const settings: Record<string, unknown> = {
     // agy's docs: `agentMode: ""` selects default. Unset would NOT: since
     // 1.5.7 an unset agentMode starts in `auto` where auto is available.

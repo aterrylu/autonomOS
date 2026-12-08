@@ -163,7 +163,7 @@ export const ProviderIcon = memo(function ProviderIcon({
   }
 
   if (provider === "antigravity") {
-    // Our own neutral glyph, not Google's mark (ADR-168): an arch with a dot
+    // Our own neutral glyph, not Google's mark (ADR-170): an arch with a dot
     // floating above it, drawn in the theme's text color so it reads on light
     // and dark alike. No brand colors.
     return (

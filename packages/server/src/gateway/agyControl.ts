@@ -1,5 +1,5 @@
 /**
- * Antigravity CLI inbound (ADR-168): deliver a message into a running agy
+ * Antigravity CLI inbound (ADR-170): deliver a message into a running agy
  * agent the way Codex's turn/start does, with a truthful accept.
  *
  * Primary path: the agy process's own language server. agy serves a Connect

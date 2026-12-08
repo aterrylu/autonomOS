@@ -192,7 +192,7 @@ export interface AgentProvider {
   /**
    * Optional: install or check an integration that lives in the user's OWN
    * CLI config rather than in per-process flags (Antigravity CLI's global
-   * plugin, ADR-168). Called on every spawn, after the env is final and before
+   * plugin, ADR-170). Called on every spawn, after the env is final and before
    * the PTY starts. Returns notices for the operator (empty when nothing
    * changed). May throw: the runtime reports it and spawns anyway, since the
    * agent still works, only without status and autonomOS tools.
@@ -303,7 +303,7 @@ export interface ProviderCapabilities {
      * - "none": no inbound path at all — the router fails loud.
      */
     /** `local-api`: the CLI's own local server (Antigravity CLI's language
-     *  server, ADR-168), with a paste fallback. */
+     *  server, ADR-170), with a paste fallback. */
     inboundMethod:
       | "channels"
       | "manual-queue"

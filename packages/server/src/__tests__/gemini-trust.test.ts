@@ -136,7 +136,7 @@ describe("GEMINI_CLI_TRUST_WORKSPACE follows the Auto-Trust setting", () => {
   });
 });
 
-describe("Gemini CLI personal-account cutoff notice (ADR-168)", () => {
+describe("Gemini CLI personal-account cutoff notice (ADR-170)", () => {
   // The error as gemini-cli#28229 reports it (v0.49.0), styled and wrapped the
   // way Ink renders an error box: color escapes and a line break mid-sentence.
   const RENDER =

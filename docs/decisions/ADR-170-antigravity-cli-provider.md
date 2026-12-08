@@ -1,4 +1,4 @@
-## ADR-168: Antigravity CLI provider
+## ADR-170: Antigravity CLI provider
 
 - **Date:** 2026-12-04
 - **Decided by:** Terry, through TeamLead@autonomOS (D1–D7 below; the inbound path was GO'd by Terry after the D4 matrix). Antigravity@autonomOS measured agy 1.5.23 and built it.

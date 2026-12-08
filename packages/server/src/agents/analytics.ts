@@ -160,7 +160,7 @@ export function supportFor(
   if (provider === "gemini-cli")
     return { tools: true, needsInput: true, failedTools: false };
   // agy reports tools by hook, a failed tool via PostToolUse's `error`, and
-  // needs-input via OSC 9 (ADR-168).
+  // needs-input via OSC 9 (ADR-170).
   if (provider === "antigravity")
     return { tools: true, needsInput: true, failedTools: true };
   return { tools: true, needsInput: true, failedTools: true };

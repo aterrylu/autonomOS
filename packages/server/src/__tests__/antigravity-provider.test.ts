@@ -2,7 +2,7 @@
 import "./helpers/isolated-home-first.js";
 
 /**
- * Antigravity CLI provider (ADR-168). Everything agy-specific that can be
+ * Antigravity CLI provider (ADR-170). Everything agy-specific that can be
  * checked without agy: the global plugin's gate and its silence, install
  * idempotence and ownership, conversation binding, the hook vocabulary, the
  * `--settings` argv, the resume pre-flight and the OSC 9 scanner.
@@ -23,7 +23,10 @@ import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, it } from "node:test";
-import type { ResolvedSpawnOptions } from "@autonomos/core";
+import {
+  defaultRuntimePermission,
+  type ResolvedSpawnOptions,
+} from "@autonomos/core";
 import { bindConversation } from "../agents/conversationBinding.js";
 import { createOsc9Scanner } from "../agents/oscNotifications.js";
 import {
@@ -68,6 +71,7 @@ const opts = (o: Partial<ResolvedSpawnOptions> = {}) =>
     serverPort: "1",
     socketPath: "/x",
     apiUrl: "http://x",
+    permission: defaultRuntimePermission("antigravity"),
     ...o,
   }) as ResolvedSpawnOptions;
 
@@ -344,13 +348,15 @@ describe("normalizeEvent", () => {
     });
     assert.equal(e?.hook_event_name, "PreToolUse");
     assert.equal(e?.tool_name, "run_command");
-    assert.equal((e?.tool_input as { command?: string }).command, "ls -la");
+    assert.ok(e);
+    assert.equal((e.tool_input as { command?: string }).command, "ls -la");
     const w = norm({
       hookEventName: "PreToolUse",
       toolCall: { name: "write_to_file", args: { TargetFile: "/w/a/x.ts" } },
     });
+    assert.ok(w);
     assert.equal(
-      (w?.tool_input as { file_path?: string }).file_path,
+      (w.tool_input as { file_path?: string }).file_path,
       "/w/a/x.ts",
     );
   });

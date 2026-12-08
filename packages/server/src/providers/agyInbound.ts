@@ -1,5 +1,5 @@
 /**
- * Antigravity CLI inbound, the spawn side (ADR-168): per-agent state, the
+ * Antigravity CLI inbound, the spawn side (ADR-170): per-agent state, the
  * per-spawn CSRF token and log file, and the check that this agy still
  * accepts the hidden `--csrf_token` flag. Delivery lives in
  * gateway/agyControl.ts; this module imports nothing from the gateway or the

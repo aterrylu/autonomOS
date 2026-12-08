@@ -130,7 +130,7 @@ describe("provider marks render unaltered, the same on every theme", () => {
     unmount();
     return seen;
   };
-  it("Antigravity is OUR neutral glyph: it takes the theme's text color, so it differs by theme (ADR-168)", () => {
+  it("Antigravity is OUR neutral glyph: it takes the theme's text color, so it differs by theme (ADR-170)", () => {
     const colors = (["daylight", "midnight"] as const).map((theme) => {
       act(() => useStore.setState({ theme }));
       return mark("antigravity", "Antigravity").color;

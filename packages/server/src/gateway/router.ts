@@ -398,7 +398,7 @@ async function routeToAgent(
   }
 
   // Antigravity CLI: through agy's own local API, or typed into its terminal
-  // as the fallback (gateway/agyControl.ts, ADR-168). Before the
+  // as the fallback (gateway/agyControl.ts, ADR-170). Before the
   // connected-agent path: agy's channel server holds a socket too, but agy
   // ignores channel pushes.
   const agyTarget = resolveRunningAgyAgent(targetName);

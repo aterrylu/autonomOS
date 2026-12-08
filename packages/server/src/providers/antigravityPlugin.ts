@@ -1,5 +1,5 @@
 /**
- * The autonomOS plugin for Antigravity CLI (agy), ADR-168.
+ * The autonomOS plugin for Antigravity CLI (agy), ADR-170.
  *
  * agy loads hooks and MCP servers only from files: `--settings` refuses
  * `hooks`/`mcpServers`/`plugins`, `--add-dir` makes OUR directory the agent's

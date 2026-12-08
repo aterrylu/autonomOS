@@ -18,7 +18,7 @@
  *   for real (exit 0 = accepted). Runs with a throwaway CODEX_HOME.
  * - schema (Codex collaboration mode): `codex app-server
  *   generate-json-schema` is offline and lists the enum.
- * - Antigravity CLI (parse-time, ADR-168): `agy --settings '{"k":"v"}' help`
+ * - Antigravity CLI (parse-time, ADR-170): `agy --settings '{"k":"v"}' help`
  *   validates the setting and exits (status 1 on an unrecognized value)
  *   without starting a session or a sign-in. Its error doesn't list the
  *   valid values, so each table value is tried, plus a sentinel that must

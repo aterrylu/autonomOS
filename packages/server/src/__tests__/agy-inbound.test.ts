@@ -2,7 +2,7 @@
 import "./helpers/isolated-home-first.js";
 
 /**
- * Antigravity CLI inbound (ADR-168): delivery through agy's own language
+ * Antigravity CLI inbound (ADR-170): delivery through agy's own language
  * server, with a truthful accept, and the paste fallback. The fake server
  * answers like agy 1.5.23 did (measured): 200 only for the right CSRF token
  * AND a conversation it knows, 401 for a wrong token, 404 for an unknown

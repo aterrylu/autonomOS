@@ -1,5 +1,5 @@
 /**
- * The hidden `--csrf_token` flag Antigravity CLI inbound depends on (ADR-168),
+ * The hidden `--csrf_token` flag Antigravity CLI inbound depends on (ADR-170),
  * and how to read a check of it. Pure, shared by the spawn path
  * (gateway/agyControl.ts) and the drift probe (runtimeProbe.ts).
  */

@@ -144,7 +144,7 @@ export interface Agent {
    *  Codex: the app-server thread id (== Codex session id), captured once the
    *  daemon-backed TUI creates its thread; resumed via
    *  `codex resume <threadId> --remote`. Antigravity CLI: the conversationId
-   *  bound at the first SessionStart (ADR-168); resumed via
+   *  bound at the first SessionStart (ADR-170); resumed via
    *  `agy --conversation <id>`. Undefined until captured. */
   providerThreadId?: string;
 
