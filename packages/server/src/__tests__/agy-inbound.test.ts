@@ -481,6 +481,23 @@ describe("paste fallback", () => {
       ),
     );
   });
+
+  it("an agent that never links a conversation (no prompt, no hooks) falls back to typing, loudly", async () => {
+    _setAgyTimingsForTesting({ portWaitMs: 60 });
+    const id = seedAgy("Mo", false);
+    spawnAgy(id); // the port IS logged: only the conversation is missing
+    const { writes, pty } = fakePty();
+    attachAgyPty(id, pty);
+    const r = await within(deliverToAgy(id, "first words"), 2_000);
+    assert.deepEqual(r, { delivered: true, via: "paste" });
+    assert.equal(reqs.length, 0, "nothing was sent to agy's API unbound");
+    assert.equal(writes.length, 2);
+    assert.ok(
+      getNotifications(id).some((n) =>
+        /hasn't reported which conversation/.test(n.message ?? ""),
+      ),
+    );
+  });
 });
 
 // ── Small pure pieces ─────────────────────────────────────────────────────

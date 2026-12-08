@@ -313,8 +313,8 @@ const AGY_NOT_YET_DELIVERED: AgyDeliveryResult = {
 };
 
 /**
- * Wait for a Codex delivery to reach a terminal outcome, but never longer than
- * the ack window.
+ * Wait for a Codex or Antigravity CLI delivery to reach a terminal outcome, but
+ * never longer than the ack window (`notYet` is the answer when it expires).
  *
  * A buffered message settles at no terminal state by design, so the expiry is
  * not an error case — it is the honest answer for "we tried, it has not landed,
@@ -327,7 +327,7 @@ const AGY_NOT_YET_DELIVERED: AgyDeliveryResult = {
  */
 async function awaitDelivery<T extends { readonly delivered: boolean }>(
   pending: Promise<T>,
-  notYet: T = NOT_YET_DELIVERED as unknown as T,
+  notYet: T,
 ): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const expired = new Promise<T>((resolve) => {
@@ -388,6 +388,7 @@ async function routeToAgent(
         endpoint,
         formatInbound(sender.name, sender.uri, content),
       ),
+      NOT_YET_DELIVERED,
     );
     if (!delivery.delivered) {
       return `Message to Codex agent "${targetName}" was NOT delivered — ${delivery.reason}.`;
@@ -542,7 +543,7 @@ async function routeToAgent(
   return null;
 }
 
-/** Resolve a RUNNING Codex agent by id-or-name (for daemon-based inbound). */
+/** Resolve a RUNNING Antigravity CLI agent by id-or-name (local-API inbound). */
 function resolveRunningAgyAgent(idOrName: string): { id: string } | null {
   const byId = getAgent(idOrName);
   if (byId?.provider === "antigravity" && byId.status === "running")
@@ -553,6 +554,7 @@ function resolveRunningAgyAgent(idOrName: string): { id: string } | null {
   return null;
 }
 
+/** Resolve a RUNNING Codex agent by id-or-name (for daemon-based inbound). */
 function resolveRunningCodexAgent(idOrName: string): { id: string } | null {
   const byId = getAgent(idOrName);
   if (byId?.provider === "codex" && byId.status === "running") return byId;

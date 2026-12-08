@@ -34,18 +34,19 @@ import { getProvider } from "../providers/index.js";
  * wired into any spawn path — HOOK_CMD superseded it.)
  */
 
+function realpathOrSelf(p: string): string {
+  try {
+    return realpathSync.native(p);
+  } catch {
+    return p;
+  }
+}
+
 /** Does any of `dirs` name the same directory as `dir`? Compared by the
  *  kernel's realpath (agy reports /private/tmp for /tmp on macOS). */
 export function sameDirAny(dir: string, dirs: readonly string[]): boolean {
-  const real = (p: string): string => {
-    try {
-      return realpathSync.native(p);
-    } catch {
-      return p;
-    }
-  };
-  const want = real(dir.replace(/^~(?=$|\/)/, homedir()));
-  return dirs.some((d) => d === dir || real(d) === want);
+  const want = realpathOrSelf(dir.replace(/^~(?=$|\/)/, homedir()));
+  return dirs.some((d) => d === dir || realpathOrSelf(d) === want);
 }
 
 export interface HookEvent {

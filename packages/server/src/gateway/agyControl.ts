@@ -60,7 +60,7 @@ let ENTER_DELAY_MS = 150;
 /** Failing this long without a success tells the operator (once per streak). */
 let STUCK_NOTICE_MS = 30_000;
 
-// ── Is the flag still there? ──────────────────────────────────────────────
+// ── Lifecycle ─────────────────────────────────────────────────────────────
 
 function nameOf(agentId: string): string {
   return getAgent(agentId)?.name ?? agentId.slice(0, 8);
@@ -212,8 +212,21 @@ async function attemptRpc(
   text: string,
 ): Promise<Attempt> {
   const conversationId = getAgent(agentId)?.providerThreadId;
-  if (!conversationId)
+  if (!conversationId) {
+    // agy creates a conversation lazily (on the first prompt) and reports it
+    // only through our hooks. An agent spawned without a prompt, or whose
+    // hooks never reach us (a foreign/disabled plugin), never links one, so
+    // waiting would hold its messages forever. Typing starts the conversation.
+    if (Date.now() - s.preparedAt >= PORT_WAIT_MS) {
+      switchToPaste(
+        agentId,
+        s,
+        "agy hasn't reported which conversation is this agent's (no hook events yet)",
+      );
+      return attemptPaste(agentId, s, text);
+    }
     return { ok: false, reason: "its conversation hasn't started yet" };
+  }
   s.port ??= readPort(s.logFile);
   if (s.port === undefined) {
     if (Date.now() - s.preparedAt >= PORT_WAIT_MS) {
@@ -244,13 +257,21 @@ async function attemptRpc(
     };
   }
   if (res.status === 200) return { ok: true };
-  const why =
-    res.status === 404
-      ? `agy doesn't know conversation ${conversationId}`
-      : res.status === 401
-        ? "agy refused autonomOS's token"
-        : `agy's local API answered ${res.status}`;
-  return { ok: false, reason: `${why} (HTTP ${res.status})` };
+  return {
+    ok: false,
+    reason: `${rpcRefusal(res.status, conversationId)} (HTTP ${res.status})`,
+  };
+}
+
+function rpcRefusal(status: number, conversationId: string): string {
+  switch (status) {
+    case 404:
+      return `agy doesn't know conversation ${conversationId}`;
+    case 401:
+      return "agy refused autonomOS's token";
+    default:
+      return `agy's local API answered ${status}`;
+  }
 }
 
 function switchToPaste(agentId: string, s: AgySession, why: string): void {

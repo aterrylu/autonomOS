@@ -162,31 +162,23 @@ export function agyPluginFiles(pluginDir: string): Record<string, string> {
     ]),
   );
   return {
-    "plugin.json": `${JSON.stringify({ name: AGY_PLUGIN_NAME }, null, 2)}\n`,
-    "hooks.json": `${JSON.stringify({ [AGY_PLUGIN_NAME]: hooks }, null, 2)}\n`,
-    "mcp_config.json": `${JSON.stringify(
-      {
-        mcpServers: {
-          [AGY_PLUGIN_NAME]: {
-            command: "node",
-            args: [join(pluginDir, "mcp-gate.mjs")],
-          },
+    "plugin.json": jsonFile({ name: AGY_PLUGIN_NAME }),
+    "hooks.json": jsonFile({ [AGY_PLUGIN_NAME]: hooks }),
+    "mcp_config.json": jsonFile({
+      mcpServers: {
+        [AGY_PLUGIN_NAME]: {
+          command: "node",
+          args: [join(pluginDir, "mcp-gate.mjs")],
         },
       },
-      null,
-      2,
-    )}\n`,
+    }),
     "relay.sh": relayScript(),
     "mcp-gate.mjs": mcpGateScript(),
-    [MANIFEST]: `${JSON.stringify(
-      {
-        managedBy: "autonomOS",
-        version: AGY_PLUGIN_VERSION,
-        note: "Installed by autonomOS so its Antigravity CLI agents report status and get autonomOS tools. Inert in agy sessions autonomOS didn't start. Delete this directory to remove it.",
-      },
-      null,
-      2,
-    )}\n`,
+    [MANIFEST]: jsonFile({
+      managedBy: "autonomOS",
+      version: AGY_PLUGIN_VERSION,
+      note: "Installed by autonomOS so its Antigravity CLI agents report status and get autonomOS tools. Inert in agy sessions autonomOS didn't start. Delete this directory to remove it.",
+    }),
   };
 }
 
@@ -199,6 +191,11 @@ export type PluginInstallOutcome =
   | { kind: "foreign"; dir: string }
   /** The user disabled the plugin in agy's config: left disabled. */
   | { kind: "disabled"; dir: string };
+
+/** A JSON file's content: 2-space indent, trailing newline. */
+function jsonFile(value: unknown): string {
+  return `${JSON.stringify(value, null, 2)}\n`;
+}
 
 function writeAtomic(path: string, content: string, mode: number): void {
   const tmp = `${path}.autonomos-tmp`;
@@ -235,14 +232,14 @@ function ensureEnabled(home: string): "enabled" | "disabled" {
       ? (config.plugins as Record<string, unknown>)
       : {};
   const ours = plugins[AGY_PLUGIN_NAME] as { enabled?: unknown } | undefined;
-  if (ours && ours.enabled === false) return "disabled";
-  if (ours && ours.enabled === true) return "enabled";
+  if (ours?.enabled === false) return "disabled";
+  if (ours?.enabled === true) return "enabled";
   const next = {
     ...config,
     plugins: { ...plugins, [AGY_PLUGIN_NAME]: { ...ours, enabled: true } },
   };
   mkdirSync(agyConfigDir(home), { recursive: true });
-  writeAtomic(path, `${JSON.stringify(next, null, 2)}\n`, 0o600);
+  writeAtomic(path, jsonFile(next), 0o600);
   return "enabled";
 }
 
@@ -300,11 +297,7 @@ export function removeAntigravityPlugin(home: string): boolean {
     const plugins = config.plugins as Record<string, unknown> | undefined;
     if (plugins && AGY_PLUGIN_NAME in plugins) {
       const { [AGY_PLUGIN_NAME]: _ours, ...rest } = plugins;
-      writeAtomic(
-        path,
-        `${JSON.stringify({ ...config, plugins: rest }, null, 2)}\n`,
-        0o600,
-      );
+      writeAtomic(path, jsonFile({ ...config, plugins: rest }), 0o600);
       removed = true;
     }
   }

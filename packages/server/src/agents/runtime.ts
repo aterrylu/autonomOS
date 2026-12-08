@@ -136,6 +136,16 @@ import { DecModeTracker } from "./terminalModes.js";
 const OUTPUT_BUFFER_LIMIT = 1024 * 1024; // 1MB scrollback per attachment
 
 /**
+ * Drop an agent's inbound controllers (Codex daemon client, Antigravity CLI
+ * local-API / paste queue): what they still hold is dropped. No-op for agents
+ * that have neither.
+ */
+function disposeInboundControl(agentId: string): void {
+  disposeCodexControl(agentId);
+  disposeAgyInbound(agentId);
+}
+
+/**
  * Redact secrets before spawn args reach the server log.
  *
  * Two shapes carry credentials into argv: Claude's `{"mcpServers":...}` /
@@ -2341,8 +2351,7 @@ export async function spawnAgent(params: SpawnParams): Promise<SpawnResult> {
     if (failure.kind === "retry") {
       resumeRetries.set(persisted.id, failure.attempt);
       live.delete(persisted.id);
-      disposeCodexControl(persisted.id);
-      disposeAgyInbound(persisted.id);
+      disposeInboundControl(persisted.id);
       console.warn(
         `[runtime] ${persisted.id.slice(0, 8)} exited ${lifetime}ms into a resume` +
           (failure.cause === "startup-dialog"
@@ -2468,9 +2477,8 @@ export async function spawnAgent(params: SpawnParams): Promise<SpawnResult> {
         scheduleOomResume(persisted.id);
       }
       live.delete(persisted.id);
-      // Tear down the Codex inbound control client (no-op for other providers).
-      disposeCodexControl(persisted.id);
-      disposeAgyInbound(persisted.id);
+      // Tear down the Codex / agy inbound controllers (no-op for other providers).
+      disposeInboundControl(persisted.id);
       if (updated) {
         emitAgentDelta({
           type: "agent.exited",
@@ -2528,8 +2536,7 @@ export function killAttachment(
   void managed.sidecar?.dispose();
   cancelOomResume(agentId);
   oomGuard.release(agentId);
-  disposeCodexControl(agentId);
-  disposeAgyInbound(agentId);
+  disposeInboundControl(agentId);
   // Mark exited synchronously rather than waiting for onExit to fire — gives
   // the API a deterministic post-condition for the user-killed case.
   cancelPromptTracking(agentId);
@@ -2560,8 +2567,7 @@ export function deleteAgent(agentId: UUID): boolean {
     void managed.sidecar?.dispose();
     live.delete(agentId);
   }
-  disposeCodexControl(agentId);
-  disposeAgyInbound(agentId);
+  disposeInboundControl(agentId);
   cancelPromptTracking(agentId);
   cancelChannelServerCheck(agentId);
   const removed = deleteAgentRaw(agentId);
@@ -2610,8 +2616,7 @@ export function shutdownAllAttachments(): void {
     // (`live.clear()` below is unrelated — the queue lives in codexControl's
     // own registry, not in `live`.)
     try {
-      disposeCodexControl(agentId);
-      disposeAgyInbound(agentId);
+      disposeInboundControl(agentId);
       void managed.sidecar?.dispose();
     } catch (err) {
       // A throw here would skip every REMAINING agent's teardown and — since
@@ -2808,10 +2813,7 @@ export async function restartAgent(agentId: UUID): Promise<Agent> {
   } finally {
     // Not running after all (killed, deleted, respawn failed, server
     // stopping): the kept queue has nowhere to go — drop it WITH the notice.
-    if (!restarted) {
-      disposeCodexControl(agentId);
-      disposeAgyInbound(agentId);
-    }
+    if (!restarted) disposeInboundControl(agentId);
     restartingAgents.delete(agentId);
     killedDuringRestart.delete(agentId);
   }

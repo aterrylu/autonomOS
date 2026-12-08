@@ -25,18 +25,23 @@ export type AgyDeliveryResult =
 
 const flagCache = new Map<string, boolean>();
 
-/**
- * Does this agy binary accept `--csrf_token`? Checked once per binary version
- * (path + mtime: an upgrade replaces the file), synchronously, because passing
- * an unknown flag makes agy refuse to start at all. "Can't tell" isn't cached.
- */
-export function agyAcceptsCsrfFlag(binary: string): boolean | null {
-  let key = binary;
+/** One agy binary version: path + mtime (an upgrade replaces the file). */
+function flagCacheKey(binary: string): string {
   try {
-    key = `${binary}:${statSync(binary).mtimeMs}`;
+    return `${binary}:${statSync(binary).mtimeMs}`;
   } catch {
     // unstat-able (a bare name on PATH): key on the name
+    return binary;
   }
+}
+
+/**
+ * Does this agy binary accept `--csrf_token`? Checked once per binary version,
+ * synchronously, because passing an unknown flag makes agy refuse to start at
+ * all. "Can't tell" isn't cached.
+ */
+export function agyAcceptsCsrfFlag(binary: string): boolean | null {
+  const key = flagCacheKey(binary);
   const hit = flagCache.get(key);
   if (hit !== undefined) return hit;
   const home = mkdtempSync(join(tmpdir(), "aos-agy-flag-"));
@@ -102,9 +107,10 @@ export function agyLogFile(agentId: string): string {
 
 /**
  * Called for each spawn (the provider's prepareIntegration, before buildArgs
- * reads `agyInboundFlags`): mint this process's
- * token, start a fresh log file, and return the flags to pass. A queue held
- * across a restart is kept and drained into the new process.
+ * reads `agyInboundFlags`): mint this process's token, start a fresh log file,
+ * and return the operator notices for this spawn (none when the flag is
+ * accepted). A queue held across a restart is kept and drained into the new
+ * process.
  */
 export function prepareAgyInbound(agentId: string, binary: string): string[] {
   const logFile = agyLogFile(agentId);
@@ -154,13 +160,7 @@ export function agyInboundFlags(agentId: string): string[] {
 }
 
 export function _primeAgyFlagForTesting(binary: string, ok: boolean): void {
-  let key = binary;
-  try {
-    key = `${binary}:${statSync(binary).mtimeMs}`;
-  } catch {
-    // keyed on the name
-  }
-  flagCache.set(key, ok);
+  flagCache.set(flagCacheKey(binary), ok);
 }
 
 // ── agy's approval dialog ─────────────────────────────────────────────────
